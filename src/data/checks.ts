@@ -1,6 +1,6 @@
 // Checks shared by the sample data, the forms and the student import. The database checks everything again.
 import { ServiceError } from "./service";
-import type { NewRecord, OfficeId, OfficeRecord, Semester, Student } from "./types";
+import type { NewRecord, NewSubject, OfficeId, OfficeRecord, Semester, Student } from "./types";
 
 export const SEMESTER_NAME = /^((1st|2nd) Sem \d{4}-\d{4}|Summer \d{4})$/;
 
@@ -58,6 +58,21 @@ export function makeRecords(office: OfficeId, r: NewRecord): Omit<OfficeRecord, 
     if (!/^[1-5](\.\d{1,2})?$/.test(mark) || Number(mark) > 5) throw new ServiceError(`Enter a grade from 1.00 to 5.00 for ${id}.`);
     return { ...base, info, ok: true, state: `Grade: ${Number(mark).toFixed(2)}`, units, grade: Number(mark) };
   });
+}
+
+export function cleanSubject(s: NewSubject): NewSubject {
+  const subject = { ...s, code: s.code.trim().toUpperCase(), title: s.title.trim(), schedule: s.schedule.trim(), room: s.room.trim(), course: s.course?.trim().toUpperCase() || null };
+  if (!subject.code || !subject.title) throw new ServiceError("Enter the subject code and name.");
+  if (!Number.isInteger(s.units) || s.units < 1 || s.units > 12) throw new ServiceError("Units must be 1 to 12.");
+  return subject;
+}
+
+/** "Safari on iPhone", from what the browser says about itself. */
+export function deviceName(agent: string): string {
+  if (!agent) return "";
+  const browser = [[/Edg/, "Edge"], [/OPR|Opera/, "Opera"], [/SamsungBrowser/, "Samsung Internet"], [/Firefox|FxiOS/, "Firefox"], [/Chrome|CriOS/, "Chrome"], [/Safari/, "Safari"]].find(([r]) => (r as RegExp).test(agent))?.[1] ?? "Browser";
+  const on = [[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Windows/, "Windows"], [/CrOS/, "Chromebook"], [/Mac OS/, "Mac"], [/Linux/, "Linux"]].find(([r]) => (r as RegExp).test(agent))?.[1];
+  return on ? `${browser} on ${on}` : String(browser);
 }
 
 // ---------- student list files (CSV) ----------

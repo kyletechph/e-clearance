@@ -95,7 +95,57 @@ export interface StudentPortalView extends ClearanceView {
   gradesOpen: boolean;
   dates: Semester | null;
   announcements: Announcement[];
+  /** The semester that has classes now. The subjects below are for it. */
+  classSemester: string;
+  subjects: Subject[];
+  /** Subjects this student can still ask to add. */
+  offered: Subject[];
+  requests: StudentRequest[];
+  services: StudentServices;
+  maxUnits: number;
 }
+
+// ---------- subjects and requests ----------
+
+export interface Subject {
+  id: string;
+  semester: string;
+  code: string;
+  title: string;
+  units: number;
+  schedule: string;
+  room: string;
+  /** Only this program can add it. Null means every program. */
+  course: string | null;
+}
+export type NewSubject = Omit<Subject, "id"> & { id?: string };
+export interface SubjectRow extends Subject { students: string[] }
+
+export type RequestKind = "add" | "drop" | "petition" | "shift";
+export type RequestStatus = "waiting" | "approved" | "declined" | "cancelled";
+export interface StudentRequest {
+  id: string;
+  studentId: string;
+  kind: RequestKind;
+  subjectId?: string;
+  /** The subject, or the program for a shift. */
+  title: string;
+  reason: string;
+  status: RequestStatus;
+  /** What the Registrar wrote back. */
+  note: string;
+  at: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+export interface NewRequest { kind: RequestKind; subjectId?: string; title?: string; reason?: string }
+export interface RequestRow extends StudentRequest { student: Student }
+export interface StudentServices { addDrop: boolean; petition: boolean; shift: boolean }
+
+/** One grade in the permanent record. The term is when the subject was taken. */
+export interface PastGrade { term: string; title: string; units: number; grade?: number }
+/** reset: MIS gave a new temporary password. */
+export interface AccountEvent { id: string; kind: "signed-in" | "password" | "reset"; device: string; at: string; current: boolean }
 
 // ---------- MIS ----------
 
@@ -104,7 +154,8 @@ export type AccountState = "active" | "new" | "disabled" | "none";
 export interface MisStudent { student: Student; account: AccountState; lastSignIn?: string; steps: StepView[] }
 export interface StaffAccount { username: string; name: string; portal: PortalId; account: AccountState; lastSignIn?: string }
 export interface SemesterRow extends Semester { current: boolean; completed: number }
-export interface PortalSettings { semester: string; clearanceOpen: boolean; gradesOpen: boolean }
+export interface PortalSettings { semester: string; clearanceOpen: boolean; gradesOpen: boolean; services: StudentServices; maxUnits: number }
+export type ServiceName = "clearance" | "grades" | "add or drop" | "subject petition" | "shift program";
 export type ActivityKind = "cleared" | "hold" | "undo" | "record" | "account" | "portal";
 export interface Activity { id: string; at: string; who: string; portal: PortalId; kind: ActivityKind; what: string; studentId?: string }
 export interface NewLogin { username: string; password: string }

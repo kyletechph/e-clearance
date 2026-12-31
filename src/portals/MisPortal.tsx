@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { CSV_COLUMNS, SEMESTER_NAME, readStudentList, toCsv, today, type ImportRow } from "../data/checks";
 import {
   addSemester, addStaff, addStudents, deleteAnnouncement, editStaff, editStudent, getActivity, getAnnouncements, getMisStudent, getMisStudents, getSemesters, getSettings, getStaff,
-  resetPassword, saveAnnouncement, saveDates, setDisabled, setService,
+  resetPassword, saveAnnouncement, saveDates, setDisabled, setMaxUnits, setService,
 } from "../data/clearanceService";
 import { PLACES, PORTAL_NAMES, joinNames } from "../data/offices";
 import { clearedCount, isComplete } from "../data/rules";
@@ -577,9 +577,21 @@ function Services() {
     <ul className="panel services">
       {item("E-Clearance", data.clearanceOpen ? "Offices can clear students" : "Offices cannot clear anyone. Students still see their clearance", data.clearanceOpen, () => setAsking(true))}
       {item("Grades", data.gradesOpen ? "Students can see their grades" : "Students see a lock on Grades", data.gradesOpen, () => void run(() => setService("grades", !data.gradesOpen)))}
+      {item("Add or drop subjects", data.services.addDrop ? "Students can ask the Registrar to add or drop" : "Students can see their subjects but cannot ask", data.services.addDrop, () => void run(() => setService("add or drop", !data.services.addDrop)))}
+      {item("Subject petition", data.services.petition ? "Students can ask to open a subject" : "Students see a lock on Subject petition", data.services.petition, () => void run(() => setService("subject petition", !data.services.petition)))}
+      {item("Shift program", data.services.shift ? "Students can ask to change their program" : "Students see a lock on Shift program", data.services.shift, () => void run(() => setService("shift program", !data.services.shift)))}
+      <MaxUnits key={data.maxUnits} now={data.maxUnits} />
     </ul>
     {asking && <OpenDialog open={data.clearanceOpen} onClose={() => setAsking(false)} />}
   </>;
+}
+
+function MaxUnits({ now }: { now: number }) {
+  const [units, setUnits] = useState(String(now));
+  const { busy, error, run } = useAction();
+  return <li><div><strong>Most units in a semester</strong><span className="muted">Students cannot ask for more than this</span>{error && <span className="hold-text" role="alert">{error}</span>}</div>
+    <form className="max-units" noValidate onSubmit={(e) => { e.preventDefault(); void run(() => setMaxUnits(Number(units))); }}>
+      <input aria-label="Most units in a semester" inputMode="numeric" value={units} onChange={(e) => setUnits(e.target.value)} /><button className="btn secondary" disabled={busy || units === String(now)}>Save</button></form></li>;
 }
 
 // ---------- activity log ----------

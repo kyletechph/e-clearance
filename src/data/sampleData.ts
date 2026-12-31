@@ -1,5 +1,5 @@
 // Made-up students and staff. Replace with real data when the database is connected.
-import type { Announcement, OfficeId, OfficeRecord, PortalId, SavedStep, Semester, Student } from "./types";
+import type { Announcement, OfficeId, OfficeRecord, PortalId, SavedStep, Semester, Student, StudentRequest, SubjectRow } from "./types";
 
 export const SEMESTER = "2nd Sem 2026-2027";
 const LAST_SEMESTER = "1st Sem 2026-2027";
@@ -59,6 +59,23 @@ export function sampleSteps(now = new Date()): SavedStep[] {
   ];
 }
 
+/** Subjects of the semester that has classes now, and one request that waits for the Registrar. */
+export function sampleSubjects(semester: string): SubjectRow[] {
+  return ([
+    ["IT 211", "Data Structures", 3, "Thu, 7:30 to 10:30 AM", "Room 303", "BSIT", [ANA]],
+    ["IT 212", "Web Development", 3, "Thu, 1:00 to 4:00 PM", "Room 309", "BSIT", [ANA]],
+    ["GE 5", "Purposive Communication", 3, "Wed, 9:00 AM to 12:00 PM", "Room 301", null, [ANA, CARLO]],
+    ["GE 6", "Art Appreciation", 3, "Tue, 9:00 AM to 12:00 PM", "Room 205", null, [ANA]],
+    ["PE 3", "Individual Sports", 2, "Fri, 1:00 to 3:00 PM", "Gym", null, [ANA, CARLO]],
+    ["GE 7", "Ethics", 3, "Mon, 1:00 to 4:00 PM", "Room 204", null, []],
+    ["IT 213", "Discrete Mathematics", 3, "Mon, 9:00 AM to 12:00 PM", "Room 303", "BSIT", []],
+    ["IT 215", "Computer Networks with Laboratory", 5, "Sat, 8:00 AM to 1:00 PM", "Room 310", "BSIT", []],
+    ["CE 221", "Surveying", 4, "Tue, 1:00 to 5:00 PM", "Room 112", "BSCE", []],
+  ] as [string, string, number, string, string, string | null, string[]][])
+    .map(([code, title, units, schedule, room, course, students], i) => ({ id: String(i + 1), semester, code, title, units, schedule, room, course, students }));
+}
+export const sampleRequests = (at: string): StudentRequest[] => [{ id: "1", studentId: CARLO, kind: "add", subjectId: "6", title: "GE 7 Ethics", reason: "", status: "waiting", note: "", at }];
+
 export function sampleRecords(): OfficeRecord[] {
   const list: OfficeRecord[] = [];
   const add = (office: OfficeId, studentId: string, title: string, info: string, ok: boolean, state: string, extra: Partial<OfficeRecord> = {}) =>
@@ -105,5 +122,12 @@ export function sampleRecords(): OfficeRecord[] {
   for (const [id, rows] of Object.entries(subjects))
     for (const [title, units, grade] of rows)
       add("dean", id, title, `${units} units`, grade !== null, grade !== null ? `Grade: ${grade.toFixed(2)}` : "Incomplete", { units, ...(grade !== null ? { grade } : {}) });
+
+  // Older grades, saved with the clearance that came after them. They show only in the permanent record.
+  for (const [semester, rows] of Object.entries({
+    "2nd Sem 2025-2026": [["Intro to Computing", 3, 1.5], ["Computer Programming 1", 3, 1.75], ["Understanding the Self", 3, 1.5], ["Movement Competency", 2, 1.25]],
+    "1st Sem 2026-2027": [["Computer Programming 2", 3, 2], ["Human Computer Interaction", 3, 1.75], ["Mathematics in the Modern World", 3, 2.25], ["Fitness Exercise", 2, 1.5]],
+  } as Record<string, [string, number, number][]>))
+    for (const [title, units, grade] of rows) add("dean", ANA, title, `${units} units`, true, `Grade: ${grade.toFixed(2)}`, { semester, units, grade });
   return list;
 }

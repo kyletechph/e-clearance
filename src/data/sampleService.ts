@@ -1,12 +1,12 @@
 // Sample data saved in this browser. Used when no Supabase project is set up.
-import { ANNOUNCEMENTS, DEMO_PASSWORD, SEMESTER, SEMESTERS, STAFF, STUDENTS, sampleRecords, sampleSteps } from "./sampleData";
-import { cleanStudent, checkDates, checkStaff, checkStudent, makeRecords, SEMESTER_NAME, today } from "./checks";
+import { ANNOUNCEMENTS, DEMO_PASSWORD, SEMESTER, SEMESTERS, STAFF, STUDENTS, sampleRecords, sampleRequests, sampleSteps, sampleSubjects } from "./sampleData";
+import { cleanStudent, cleanSubject, deviceName, checkDates, checkStaff, checkStudent, makeRecords, SEMESTER_NAME, today } from "./checks";
 import { PORTAL_NAMES, joinNames } from "./offices";
 import { ServiceError, UNDO_SECONDS } from "./service";
-import { isComplete, laterOffices, statusOf, viewSteps, waitingFor } from "./rules";
-import type { AccountState, Activity, ActivityKind, Announcement, ClearanceView, MisStudent, NewLogin, NewRecord, OfficeId, OfficeRecord, OfficeStudentView, PortalId, PortalSettings, SavedStep, Semester, SemesterRow, Session, StaffAccount, StepView, Student, StudentPortalView } from "./types";
+import { classSemester, isComplete, laterOffices, previousSemester, statusOf, totalUnits, viewSteps, waitingFor } from "./rules";
+import type { AccountEvent, AccountState, Activity, ActivityKind, Announcement, ClearanceView, MisStudent, NewLogin, NewRecord, NewRequest, NewSubject, OfficeId, OfficeRecord, OfficeStudentView, PastGrade, PortalId, PortalSettings, RequestRow, SavedStep, Semester, SemesterRow, ServiceName, Session, StaffAccount, StepView, Student, StudentPortalView, StudentRequest, Subject, SubjectRow } from "./types";
 
-const DB_KEY = "eclearance.db.v3";
+const DB_KEY = "eclearance.db.v4";
 const sessionKey = (portal: PortalId) => `eclearance.session.${portal}`;
 
 interface Account { username: string; name: string; portal: PortalId; password: string; lastSignIn?: string; disabled?: boolean; mustChange?: boolean }
@@ -19,6 +19,9 @@ interface Db {
   settings: PortalSettings;
   announcements: Announcement[];
   log: Activity[];
+  subjects: SubjectRow[];
+  requests: StudentRequest[];
+  events: (Omit<AccountEvent, "current"> & { username: string })[];
 }
 
 const describe = (s: { status: string; reason?: string }) => (s.status === "cleared" ? "Marked as cleared" : `Put on hold: ${s.reason}`);
@@ -28,7 +31,8 @@ function sampleDb(): Db {
   const lastSignIn = steps[0].at;
   return {
     steps, records: sampleRecords(), students: STUDENTS, semesters: SEMESTERS, announcements: ANNOUNCEMENTS,
-    settings: { semester: SEMESTER, clearanceOpen: true, gradesOpen: true },
+    settings: { semester: SEMESTER, clearanceOpen: true, gradesOpen: true, services: { addDrop: true, petition: false, shift: false }, maxUnits: 17 },
+    subjects: sampleSubjects(classSemester(SEMESTER, SEMESTERS[0].classesStart, today())), requests: sampleRequests(lastSignIn), events: [],
     accounts: [
       ...STAFF.map((s) => ({ ...s, password: DEMO_PASSWORD, lastSignIn })),
       // Liza has never signed in.
@@ -101,9 +105,17 @@ export async function signIn(portal: PortalId, username: string, password: strin
     throw new ServiceError(`This is a ${account.portal === "student" ? "student" : PORTAL_NAMES[account.portal]} account. It cannot open this portal.`);
   const session: Session = { portal, username: account.username, name: account.name, ...(account.mustChange ? { mustChange: true } : {}) };
   storage("sessionStorage").setItem(sessionKey(portal), JSON.stringify(session));
-  save({ ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, lastSignIn: new Date().toISOString() } : a)) });
+  const next = { ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, lastSignIn: new Date().toISOString() } : a)) };
+  const id = crypto.randomUUID();
+  if (portal === "student") storage("sessionStorage").setItem(SIGN_IN_KEY, id);
+  save(portal === "student" ? withEvent(next, account.username, "signed-in", id) : next);
   return session;
 }
+
+const SIGN_IN_KEY = "eclearance.signin";
+const withEvent = (db: Db, username: string, kind: AccountEvent["kind"], id: string = crypto.randomUUID()): Db => ({
+  ...db, events: [{ id, username, kind, device: kind === "reset" ? "" : deviceName(globalThis.navigator?.userAgent ?? ""), at: new Date().toISOString() }, ...db.events].slice(0, 500),
+});
 
 export async function changePassword(portal: PortalId, current: string, next: string): Promise<Session> {
   const { username } = requireSession(portal);
@@ -114,7 +126,8 @@ export async function changePassword(portal: PortalId, current: string, next: st
   if (next === current) throw new ServiceError("Choose a password that is different from the current one.");
   const session: Session = { portal, username, name: account.name };
   storage("sessionStorage").setItem(sessionKey(portal), JSON.stringify(session));
-  save(logged({ ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, password: next, mustChange: false } : a)) }, session, "account", "Changed their own password", portal === "student" ? username : undefined));
+  const changed = { ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, password: next, mustChange: false } : a)) };
+  save(logged(portal === "student" ? withEvent(changed, username, "password") : changed, session, "account", "Changed their own password", portal === "student" ? username : undefined));
   return session;
 }
 
@@ -143,15 +156,24 @@ const view = (db: Db, student: Student): ClearanceView => {
   return { student, semester: db.settings.semester, open: db.settings.clearanceOpen, steps: viewSteps(saved).map((s) => ({ ...s, ...undoUntil(s) })) };
 };
 
-/** Students can read only their own clearance, fees and grades. */
+const datesOf = (db: Db) => db.semesters.find((s) => s.name === db.settings.semester);
+const classesNow = (db: Db) => classSemester(db.settings.semester, datesOf(db)?.classesStart, today());
+const takenBy = (db: Db, studentId: string, semester: string) => db.subjects.filter((s) => s.semester === semester && s.students.includes(studentId));
+const onlySubject = ({ students: _, ...s }: SubjectRow): Subject => s;
+
+/** Students can read only their own clearance, fees, grades, subjects and requests. */
 export async function getMyPortal(): Promise<StudentPortalView> {
   const { username } = requireSession("student");
   const db = load();
   const student = db.students.find((s) => s.id === username)!;
-  const { gradesOpen, semester } = db.settings;
+  const { gradesOpen, services, maxUnits } = db.settings;
+  const term = classesNow(db);
   return {
     ...view(db, student), fees: recordsOf(db, "cashier", username), grades: gradesOpen ? recordsOf(db, "dean", username) : [], gradesOpen,
-    dates: db.semesters.find((s) => s.name === semester) ?? null,
+    dates: datesOf(db) ?? null, classSemester: term, services, maxUnits,
+    subjects: takenBy(db, username, term).map(onlySubject),
+    offered: db.subjects.filter((s) => s.semester === term && !s.students.includes(username) && (!s.course || s.course === student.course)).map(onlySubject),
+    requests: db.requests.filter((r) => r.studentId === username).reverse(),
     announcements: newestFirst(db.announcements.filter((a) => a.postOn <= today() && (!a.course || a.course === student.course))),
   };
 }
@@ -301,6 +323,136 @@ export async function removeRecord(office: OfficeId, recordId: string): Promise<
   save(logged({ ...db, records: db.records.filter((r) => r !== old) }, me, "record", `Removed ${old.title}${old.info ? `, ${old.info}` : ""} (${old.state})`, old.studentId));
 }
 
+// ---------- student requests ----------
+
+/** Every grade from every semester. */
+export async function getPermanentRecord(): Promise<PastGrade[]> {
+  const { username } = requireSession("student");
+  const db = load();
+  if (!db.settings.gradesOpen) return [];
+  return db.records.filter((r) => r.office === "dean" && r.studentId === username).map((r) => ({ term: previousSemester(r.semester), title: r.title, units: r.units!, ...(r.grade !== undefined ? { grade: r.grade } : {}) }));
+}
+
+export async function getAccountActivity(): Promise<AccountEvent[]> {
+  const { username } = requireSession("student");
+  const mine = storage("sessionStorage").getItem(SIGN_IN_KEY);
+  return load().events.filter((e) => e.username === username).slice(0, 50).map(({ username: _, ...e }) => ({ ...e, current: e.id === mine }));
+}
+
+export async function sendRequest(given: NewRequest): Promise<void> {
+  const { username } = requireSession("student");
+  const db = load();
+  const { services, maxUnits } = db.settings;
+  const { kind } = given;
+  if (!(kind === "petition" ? services.petition : kind === "shift" ? services.shift : services.addDrop)) throw new ServiceError("This request is closed now.");
+  const waiting = db.requests.filter((r) => r.studentId === username && r.status === "waiting");
+  let title = given.title?.trim() ?? "", reason = given.reason?.trim() ?? "";
+  if (kind === "add" || kind === "drop") {
+    const term = classesNow(db);
+    const subject = db.subjects.find((s) => s.id === given.subjectId && s.semester === term);
+    if (!subject) throw new ServiceError("This subject was not found.");
+    const taking = subject.students.includes(username);
+    if (waiting.some((r) => r.subjectId === subject.id)) throw new ServiceError("You already have a request for this subject.");
+    if (kind === "drop" && !taking) throw new ServiceError("You are not taking this subject.");
+    if (kind === "add") {
+      if (taking) throw new ServiceError("You already have this subject.");
+      if (subject.course && subject.course !== db.students.find((s) => s.id === username)!.course) throw new ServiceError(`This subject is only for ${subject.course}.`);
+      const asked = db.subjects.filter((s) => s.semester === term && waiting.some((r) => r.kind === "add" && r.subjectId === s.id));
+      if (totalUnits([...takenBy(db, username, term), ...asked, subject]) > maxUnits) throw new ServiceError(`This is more than ${maxUnits} units.`);
+    }
+    title = `${subject.code} ${subject.title}`;
+    reason = "";
+  } else {
+    if (!title) throw new ServiceError(kind === "petition" ? "Enter the subject." : "Enter the program you want.");
+    if (!reason) throw new ServiceError("Write your reason.");
+    const same = waiting.filter((r) => r.kind === kind);
+    if (same.some((r) => kind === "shift" || r.title.toLowerCase() === title.toLowerCase())) throw new ServiceError("You already sent this request. Wait for the Registrar.");
+    if (same.length >= 5) throw new ServiceError("You have 5 requests waiting. Wait for the Registrar first.");
+  }
+  save({ ...db, requests: [...db.requests, { id: crypto.randomUUID(), studentId: username, kind, ...(given.subjectId ? { subjectId: given.subjectId } : {}), title, reason, status: "waiting", note: "", at: new Date().toISOString() }] });
+}
+
+export async function cancelRequest(id: string): Promise<void> {
+  const { username } = requireSession("student");
+  const db = load();
+  if (!db.requests.some((r) => r.id === id && r.studentId === username && r.status === "waiting")) throw new ServiceError("This request is not waiting anymore.");
+  save({ ...db, requests: db.requests.map((r) => (r.id === id ? { ...r, status: "cancelled", decidedAt: new Date().toISOString() } : r)) });
+}
+
+// ---------- registrar: requests and subjects. None of these change a clearance. ----------
+
+/** Newest first. */
+export async function getRequests(): Promise<RequestRow[]> {
+  requireSession("registrar");
+  const db = load();
+  return db.requests.map((r) => ({ ...r, student: db.students.find((s) => s.id === r.studentId)! })).reverse();
+}
+
+const ACTION = { add: "add ", drop: "drop ", petition: "open ", shift: "shift to " };
+
+export async function decideRequest(id: string, approve: boolean, note: string): Promise<void> {
+  const me = requireSession("registrar");
+  const db = load();
+  const r = db.requests.find((x) => x.id === id && x.status === "waiting");
+  if (!r) throw new ServiceError("This request is not waiting anymore.");
+  if (!approve && !note.trim()) throw new ServiceError("Write the reason, so the student knows what to do.");
+  let { subjects } = db;
+  if (approve && (r.kind === "add" || r.kind === "drop")) {
+    const subject = subjects.find((s) => s.id === r.subjectId);
+    if (!subject) throw new ServiceError("This subject was removed. Decline the request.");
+    const others = subject.students.filter((x) => x !== r.studentId);
+    if (r.kind === "add" && others.length === subject.students.length && totalUnits([...takenBy(db, r.studentId, subject.semester), subject]) > db.settings.maxUnits)
+      throw new ServiceError(`The student would have more than ${db.settings.maxUnits} units.`);
+    subjects = subjects.map((s) => (s === subject ? { ...s, students: r.kind === "add" ? [...others, r.studentId] : others } : s));
+  }
+  const decided = { status: approve ? "approved" as const : "declined" as const, note: note.trim(), decidedAt: new Date().toISOString(), decidedBy: me.name };
+  save(logged({ ...db, subjects, requests: db.requests.map((x) => (x === r ? { ...r, ...decided } : x)) }, me, "record", `${approve ? "Approved" : "Declined"} request to ${ACTION[r.kind]}${r.title}`, r.studentId));
+}
+
+/** The subjects of one semester, and the students the Registrar can put in them. */
+export async function getSubjects(term?: string): Promise<{ semester: string; semesters: string[]; subjects: SubjectRow[]; students: Student[] }> {
+  requireSession("registrar");
+  const db = load();
+  const now = classesNow(db);
+  const semester = term ?? now;
+  return { semester, semesters: [...new Set([now, db.settings.semester])], subjects: db.subjects.filter((s) => s.semester === semester).sort((a, b) => a.code.localeCompare(b.code)), students: [...db.students].sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+export async function saveSubject(given: NewSubject): Promise<string> {
+  const me = requireSession("registrar");
+  const db = load();
+  const subject = cleanSubject(given);
+  const old = db.subjects.find((s) => s.id === given.id);
+  if (given.id && !old) throw new ServiceError("This subject was not found.");
+  const semester = old?.semester ?? subject.semester;
+  if (db.subjects.some((s) => s !== old && s.semester === semester && s.code === subject.code && s.schedule.toLowerCase() === subject.schedule.toLowerCase()))
+    throw new ServiceError(`${subject.code} with this schedule is already in the list.`);
+  const saved: SubjectRow = { ...subject, id: old?.id ?? crypto.randomUUID(), semester, students: old?.students ?? [] };
+  save(logged({ ...db, subjects: old ? db.subjects.map((s) => (s === old ? saved : s)) : [...db.subjects, saved] }, me, "record", `${old ? "Edited" : "Added"} subject ${saved.code} ${saved.title}`));
+  return saved.id;
+}
+
+export async function deleteSubject(id: string): Promise<void> {
+  const me = requireSession("registrar");
+  const db = load();
+  const old = db.subjects.find((s) => s.id === id);
+  if (!old) throw new ServiceError("This subject was not found.");
+  if (old.students.length) throw new ServiceError("Remove the students from this subject first.");
+  if (db.requests.some((r) => r.subjectId === id && r.status === "waiting")) throw new ServiceError("Answer the requests for this subject first.");
+  save(logged({ ...db, subjects: db.subjects.filter((s) => s !== old) }, me, "record", `Removed subject ${old.code} ${old.title}`));
+}
+
+export async function changeSubjectStudents(id: string, add: string[], remove: string[]): Promise<void> {
+  const me = requireSession("registrar");
+  const db = load();
+  const old = db.subjects.find((s) => s.id === id);
+  if (!old) throw new ServiceError("This subject was not found.");
+  const fresh = add.filter((x) => !old.students.includes(x)), gone = old.students.filter((x) => remove.includes(x));
+  if (!fresh.length && !gone.length) return;
+  save(logged({ ...db, subjects: db.subjects.map((s) => (s === old ? { ...s, students: [...s.students.filter((x) => !gone.includes(x)), ...fresh] } : s)) }, me, "record",
+    `Changed the students of ${old.code} ${old.title}: ${fresh.length} added, ${gone.length} removed`));
+}
+
 // ---------- MIS: manages people and settings, and can never clear a student ----------
 
 const newestFirst = (list: Announcement[]) => [...list].sort((a, b) => b.postOn.localeCompare(a.postOn) || Number(b.id) - Number(a.id));
@@ -401,7 +553,9 @@ export async function resetPassword(username: string): Promise<NewLogin> {
   if (username === me.username) throw new ServiceError("Use Change password for your own account.");
   const db = load();
   const password = temporaryPassword();
-  save(logged({ ...db, accounts: db.accounts.map((a) => (a.username === username ? { ...a, password, mustChange: true } : a)) }, me, "account", `Reset password of ${username}`, db.students.some((s) => s.id === username) ? username : undefined));
+  const isStudent = db.students.some((s) => s.id === username);
+  const changed = { ...db, accounts: db.accounts.map((a) => (a.username === username ? { ...a, password, mustChange: true } : a)) };
+  save(logged(isStudent ? withEvent(changed, username, "reset") : changed, me, "account", `Reset password of ${username}`, isStudent ? username : undefined));
   return { username, password };
 }
 
@@ -429,10 +583,19 @@ export async function addSemester(semester: Semester): Promise<void> {
   save(logged({ ...db, semesters: [...db.semesters, semester], settings: { ...db.settings, semester: semester.name, clearanceOpen: false } }, me, "portal", `Started ${semester.name}`));
 }
 
-export async function setService(service: "clearance" | "grades", open: boolean): Promise<void> {
+export async function setService(service: ServiceName, open: boolean): Promise<void> {
   const me = requireSession("mis");
   const db = load();
-  save(logged({ ...db, settings: { ...db.settings, [service === "clearance" ? "clearanceOpen" : "gradesOpen"]: open } }, me, "portal", `${open ? "Opened" : "Closed"} ${service}${service === "clearance" ? ` for ${db.settings.semester}` : ""}`));
+  const change = { clearance: { clearanceOpen: open }, grades: { gradesOpen: open }, "add or drop": { services: { ...db.settings.services, addDrop: open } },
+    "subject petition": { services: { ...db.settings.services, petition: open } }, "shift program": { services: { ...db.settings.services, shift: open } } }[service];
+  save(logged({ ...db, settings: { ...db.settings, ...change } }, me, "portal", `${open ? "Opened" : "Closed"} ${service}${service === "clearance" ? ` for ${db.settings.semester}` : ""}`));
+}
+
+export async function setMaxUnits(units: number): Promise<void> {
+  const me = requireSession("mis");
+  if (!Number.isInteger(units) || units < 1 || units > 60) throw new ServiceError("Enter a number from 1 to 60.");
+  const db = load();
+  save(logged({ ...db, settings: { ...db.settings, maxUnits: units } }, me, "portal", `Changed the most units to ${units}`));
 }
 
 export async function saveAnnouncement(given: Omit<Announcement, "id"> & { id?: string }): Promise<void> {

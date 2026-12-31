@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, FileText, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Star, User, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileText, History, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Star, User, Wallet, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getMyPortal } from "../data/clearanceService";
 import { guidance } from "../data/offices";
@@ -9,24 +9,31 @@ import { Barcode } from "../shared/Barcode";
 import { dayMonth, peso } from "../shared/format";
 import { useData } from "../shared/hooks";
 import { pageLink, usePage } from "../shared/route";
+import { AccountActivity, AddDrop, AddSubject, MyRequests, PermanentRecord, RequestForm, TermSubjects } from "./StudentRequests";
 import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps, StudentHeading } from "../shared/ui";
 
 type Data = Awaited<ReturnType<typeof getMyPortal>>;
 const GUIDE_ICON = { next: CircleArrowRight, hold: OctagonAlert, complete: CircleCheck };
 
 const TABS: [string, string, LucideIcon][] = [["home", "Home", LayoutDashboard], ["clearance", "Clearance", ClipboardCheck], ["grades", "Grades", Star], ["fees", "Fees", Wallet]];
-const TITLES: Record<string, string> = { clearance: "E-Clearance", grades: "Grades", fees: "Fees", enrollment: "Enrollment", calendar: "Calendar", profile: "Profile" };
+const TITLES: Record<string, string> = { clearance: "E-Clearance", grades: "Grades", fees: "Fees", enrollment: "Enrollment", calendar: "Calendar", profile: "Profile",
+  "add-drop": "Add or drop", "add-subject": "Add a subject", petition: "Subject petition", shift: "Shift program", requests: "My requests", activity: "Account activity", record: "Permanent record" };
+const REVIEWED = "The Registrar reviews every request.";
+/** A short line under the title. */
+const leadOf = (page: string, data: Data): string | undefined => ({
+  "add-drop": `${data.classSemester}. ${REVIEWED}`, "add-subject": `${data.classSemester}. ${REVIEWED}`, enrollment: "Tap a semester to see its subjects.",
+  petition: "Ask the school to open a subject you need.", shift: "Ask to move to another program.", record: `${data.student.name}, ${data.student.id}` } as Record<string, string>)[page];
 
 export function StudentPortal() {
-  const [page = "home"] = usePage();
-  return <Portal portal="student">{(session, leave) => <Pages page={page} name={session.name} leave={leave} />}</Portal>;
+  const [page = "home", detail] = usePage();
+  return <Portal portal="student">{(session, leave) => <Pages page={page} detail={detail} name={session.name} leave={leave} />}</Portal>;
 }
 
-function Pages({ page, name, leave }: { page: string; name: string; leave: () => void }) {
+function Pages({ page, detail, name, leave }: { page: string; detail?: string; name: string; leave: () => void }) {
   const { data, error } = useData(getMyPortal, "me");
   const [menu, setMenu] = useState(false);
-  useEffect(() => { scrollTo(0, 0); setMenu(false); }, [page]);
-  const inMenu = ["enrollment", "calendar", "profile"].includes(page);
+  useEffect(() => { scrollTo(0, 0); setMenu(false); }, [page, detail]);
+  const inMenu = page === "term" || (page in TITLES && !TABS.some(([to]) => to === page));
   return (
     <>
       <header className="student-header"><div className="inner">
@@ -35,11 +42,15 @@ function Pages({ page, name, leave }: { page: string; name: string; leave: () =>
         <a href={pageLink("profile")} aria-label={`Profile of ${name}`}><User size={24} aria-hidden /></a>
       </div></header>
       {error ? <main className="student-page"><Notice kind="hold" title={error} /></main> : !data ? <Loading />
-        : page === "clearance" ? <Clearance data={data} /> : !TITLES[page] ? <Home data={data} /> : (
+        : page === "clearance" ? <Clearance data={data} /> : page === "term" && detail ? <main className="student-page"><h1>{detail}</h1><TermSubjects key={detail} data={data} term={detail} /></main>
+        : !TITLES[page] ? <Home data={data} /> : (
           <main className="student-page">
-            <h1>{TITLES[page]}</h1>
+            <div className="head"><h1>{TITLES[page]}</h1>{leadOf(page, data) && <p>{leadOf(page, data)}</p>}</div>
             {page === "grades" ? <Grades data={data} /> : page === "fees" ? <Fees data={data} />
-              : page === "enrollment" ? <Enrollment data={data} /> : page === "calendar" ? <CalendarPage dates={data.dates} /> : <Profile student={data.student} />}
+              : page === "enrollment" ? <Enrollment data={data} /> : page === "calendar" ? <CalendarPage dates={data.dates} />
+              : page === "add-drop" ? <AddDrop data={data} /> : page === "add-subject" ? <AddSubject data={data} />
+              : page === "petition" || page === "shift" ? <RequestForm key={page} data={data} kind={page} /> : page === "requests" ? <MyRequests data={data} />
+              : page === "activity" ? <AccountActivity /> : page === "record" ? <PermanentRecord data={data} /> : <Profile student={data.student} />}
           </main>
         )}
       <nav className="tab-bar" aria-label="Main"><div>
@@ -53,12 +64,15 @@ function Pages({ page, name, leave }: { page: string; name: string; leave: () =>
 
 const MENU: [string | null, [string, string, LucideIcon][]][] = [
   [null, [["home", "Home", LayoutDashboard]]],
-  ["Registration", [["clearance", "E-Clearance", ClipboardCheck], ["enrollment", "Enrollment", FileText]]],
+  ["Registration", [["clearance", "E-Clearance", ClipboardCheck], ["enrollment", "Enrollment", FileText], ["add-drop", "Add or drop", ArrowLeftRight]]],
   ["My records", [["profile", "Profile", User], ["grades", "Grades", Star], ["fees", "Fees", Wallet], ["calendar", "Calendar", Calendar]]],
+  ["Requests", [["petition", "Subject petition", FileText], ["shift", "Shift program", ArrowLeftRight], ["requests", "My requests", ClipboardList]]],
 ];
+const isClosed = (to: string, data: Data) => ({ grades: !data.gradesOpen, "add-drop": !data.services.addDrop, petition: !data.services.petition, shift: !data.services.shift } as Record<string, boolean>)[to];
 
 function SideMenu({ page, name, data, leave, onClose }: { page: string; name: string; data?: Data; leave: () => void; onClose: () => void }) {
   const { student, steps } = data ?? {};
+  const waiting = data?.requests.filter((r) => r.status === "waiting").length;
   return (
     <Dialog title="Menu" className="side-menu" onClose={onClose}>
       <div className="side-head">
@@ -73,15 +87,14 @@ function SideMenu({ page, name, data, leave, onClose }: { page: string; name: st
             {links.map(([to, label, Icon]) => (
               <a key={to} href={pageLink(to)} aria-current={page === to ? "page" : undefined} onClick={onClose}>
                 <Icon size={22} aria-hidden />{label}{to === "clearance" && steps && <strong>{steps.filter((x) => x.status === "cleared").length} of {steps.length}</strong>}
-                {to === "grades" && data && !data.gradesOpen && <span className="closed">Closed <Lock size={18} aria-hidden /></span>}
+                {to === "requests" && Boolean(waiting) && <strong>{waiting} waiting</strong>}
+                {data && isClosed(to, data) && <span className="closed">Closed <Lock size={18} aria-hidden /></span>}
               </a>
             ))}
           </div>
         ))}
-        <h2>Requests</h2>
-        <p><FileText size={22} aria-hidden />Subject petition<span>Closed <Lock size={18} aria-hidden /></span></p>
-        <p><ArrowLeftRight size={22} aria-hidden />Shift program<span>Closed <Lock size={18} aria-hidden /></span></p>
         <h2>Account</h2>
+        <a href={pageLink("activity")} aria-current={page === "activity" ? "page" : undefined} onClick={onClose}><History size={22} aria-hidden />Account activity</a>
         <button type="button" onClick={leave}><LogOut size={22} aria-hidden />Sign out</button>
       </nav>
     </Dialog>
@@ -236,10 +249,11 @@ function Enrollment({ data }: { data: Data }) {
     <section className="sum"><EnrollmentStatus data={data} /></section>
     <h2>Past and current</h2>
     {!past.length && <p className="muted">This is your first semester.</p>}
-    <ul className="rows terms">{past.map(({ term, info }, i) => {
+    <ul className="rows terms">{past.map(({ term, info }) => {
       const text = <><span className="icon-box main"><FileText size={24} aria-hidden /></span><div><strong>{term}</strong><span>{info}</span></div></>;
-      return <li key={term}>{i ? <div className="row">{text}</div> : <a href={pageLink("grades")} aria-label={`${term}, see subjects and grades`}>{text}<ChevronRight size={20} aria-hidden /></a>}</li>;
+      return <li key={term}><a href={pageLink(`term/${encodeURIComponent(term)}`)} aria-label={`${term}, see subjects`}>{text}<ChevronRight size={20} aria-hidden /></a></li>;
     })}</ul>
+    <a className="btn secondary" href={pageLink("record")}><FileText size={20} aria-hidden />View permanent record</a>
   </>;
 }
 

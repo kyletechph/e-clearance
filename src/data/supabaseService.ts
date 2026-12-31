@@ -2,10 +2,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ClearanceService } from "./clearanceService";
 import { PORTAL_NAMES } from "./offices";
-import { viewSteps } from "./rules";
-import { makeRecords } from "./checks";
+import { classSemester, viewSteps } from "./rules";
+import { cleanSubject, deviceName, makeRecords, today } from "./checks";
 import { ServiceError, UNDO_SECONDS } from "./service";
-import type { Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, PortalId, PortalSettings, SavedStep, Semester, Session, Student } from "./types";
+import type { Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, PortalId, PortalSettings, SavedStep, Semester, Session, Student, StudentRequest, Subject } from "./types";
 
 const REFRESH_EVERY = 30_000;
 const PAGE = 1000;
@@ -21,8 +21,20 @@ const toRecord = (r: Row): OfficeRecord => ({
 });
 
 const toSemester = (r: Row): Semester => ({ name: r.name, opens: r.opens, closes: r.closes, classesStart: r.classes_start });
+const toSubject = (r: Row): Subject => ({ id: String(r.id), semester: r.semester, code: r.code, title: r.title, units: r.units, schedule: r.schedule, room: r.room, course: r.course });
+const toRequest = (r: Row): StudentRequest => ({
+  id: String(r.id), studentId: r.student_id, kind: r.kind, subjectId: r.subject_id ? String(r.subject_id) : undefined, title: r.title, reason: r.reason, status: r.status,
+  note: r.note, at: r.sent_at, decidedAt: r.decided_at ?? undefined, decidedBy: r.decided_by ?? undefined,
+});
 const toAnnouncement = (r: Row): Announcement => ({ id: String(r.id), title: r.title, body: r.body, sender: r.sender, course: r.course, postOn: r.post_on });
 const toMisStudent = (r: Row): MisStudent => ({ student: toStudent(r), account: r.account, lastSignIn: r.last_sign_in ?? undefined, steps: viewSteps((r.steps as Row[]).map(toStep)) });
+
+/** Which file adds a function, when it is not mis.sql. */
+const ADDED_BY: Record<string, string> = {
+  add_records: "records.sql", remove_record: "records.sql",
+  ...Object.fromEntries(["send_request", "cancel_request", "my_permanent_record", "decide_request", "save_subject", "delete_subject", "change_subject_students", "mis_set_max_units"].map((f) => [f, "students.sql"])),
+};
+const SIGN_IN_KEY = "eclearance.live.signin";
 
 /** The project does not have every SQL file yet. */
 const NOT_SET_UP = ["PGRST202", "PGRST205", "42P01", "42883"];
@@ -80,7 +92,8 @@ export function connectSupabase(url: string, key: string): ClearanceService {
   const settings = async (portal: PortalId): Promise<PortalSettings> => {
     const { data, error } = await client(portal).from("settings").select("*").single();
     if (error) fail(error);
-    return { semester: data!.semester, clearanceOpen: data!.clearance_open !== false, gradesOpen: data!.grades_open !== false };
+    return { semester: data!.semester, clearanceOpen: data!.clearance_open !== false, gradesOpen: data!.grades_open !== false,
+      services: { addDrop: data!.add_drop_open === true, petition: data!.petition_open === true, shift: data!.shift_open === true }, maxUnits: data!.max_units ?? 17 };
   };
   const steps = async (portal: PortalId, term: string, studentId?: string) =>
     (await rows((from, to) => {
@@ -105,7 +118,7 @@ export function connectSupabase(url: string, key: string): ClearanceService {
 
   async function call(portal: PortalId, name: string, input: Row) {
     const { data, error } = await client(portal).rpc(name, input);
-    if (error) fail(error, name === "add_records" || name === "remove_record" ? "records.sql" : undefined);
+    if (error) fail(error, ADDED_BY[name]);
     return data;
   }
 
@@ -170,6 +183,11 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       }
       const session: Session = { portal, username: account.username, name: account.name, ...(account.must_change ? { mustChange: true } : {}) };
       sessionStorage.setItem(sessionKey(portal), JSON.stringify(session));
+      if (portal === "student") {
+        // Shown in Account activity. A problem here must not stop the sign in.
+        const { data: id } = await c.rpc("note_sign_in");
+        sessionStorage.setItem(SIGN_IN_KEY, String(id ?? ""));
+      }
       return session;
     },
 
@@ -189,17 +207,24 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       const id = currentSession("student")?.username;
       if (!id) throw new ServiceError("You are signed out. Sign in again.");
       const c = client("student");
-      const [student, now, mine, semesters, news] = await Promise.all([
+      const [student, now, mine, semesters, news, taken, asked] = await Promise.all([
         findStudent("student", id), settings("student"), records("student", id),
         c.from("semesters").select("*"), c.from("announcements").select("*").order("post_on", { ascending: false }).order("id", { ascending: false }).limit(20),
+        c.from("subject_students").select("subject_id"),
+        c.from("student_requests").select("*").order("id", { ascending: false }).limit(200),
       ]);
       if (!student) throw new ServiceError("Your record was not found. Ask the Registrar for help.");
       const optional = ({ data, error }: { data: Row[] | null; error: any }) => (error && !NOT_SET_UP.includes(error.code) ? fail(error) : data ?? []);
       const dates = optional(semesters).find((r) => r.name === now.semester);
+      const term = classSemester(now.semester, dates?.classes_start, today());
+      const ids = new Set(optional(taken).map((r) => r.subject_id));
+      const list = optional(await c.from("subjects").select("*").eq("semester", term).order("code").order("id").range(0, PAGE - 1));
       return {
         ...view("student", student, now, await steps("student", now.semester, id)),
         fees: mine.filter((r) => r.office === "cashier"), grades: mine.filter((r) => r.office === "dean"), gradesOpen: now.gradesOpen,
         dates: dates ? toSemester(dates) : null, announcements: optional(news).map(toAnnouncement),
+        classSemester: term, services: now.services, maxUnits: now.maxUnits, requests: optional(asked).map(toRequest),
+        subjects: list.filter((r) => ids.has(r.id)).map(toSubject), offered: list.filter((r) => !ids.has(r.id) && (!r.course || r.course === student.course)).map(toSubject),
       };
     },
 
@@ -256,6 +281,68 @@ export function connectSupabase(url: string, key: string): ClearanceService {
     },
     async removeRecord(office, recordId) {
       await call(office, "remove_record", { p_record: Number(recordId) });
+      notify();
+    },
+
+    // ---------- student requests ----------
+
+    getPermanentRecord: async () => ((await call("student", "my_permanent_record", {})) as Row[]).map((r) => ({ term: r.term, title: r.title, units: r.units ?? 0, ...(r.grade !== null ? { grade: Number(r.grade) } : {}) })),
+    async getAccountActivity() {
+      const { data, error } = await client("student").from("account_events").select("*").order("id", { ascending: false }).limit(50);
+      if (error) fail(error, "students.sql");
+      const mine = sessionStorage.getItem(SIGN_IN_KEY);
+      return data!.map((r) => ({ id: String(r.id), kind: r.kind, device: deviceName(r.device), at: r.at, current: String(r.id) === mine }));
+    },
+    async sendRequest(r) {
+      await call("student", "send_request", { p_kind: r.kind, p_subject: r.subjectId ? Number(r.subjectId) : null, p_title: r.title ?? null, p_reason: r.reason ?? null });
+      notify();
+    },
+    async cancelRequest(id) {
+      await call("student", "cancel_request", { p_request: Number(id) });
+      notify();
+    },
+
+    // ---------- registrar ----------
+
+    async getRequests() {
+      const { data, error } = await client("registrar").from("student_requests").select("*, students(*)").eq("status", "waiting").order("id", { ascending: false }).limit(PAGE);
+      if (error) fail(error, "students.sql");
+      const { data: done, error: failed } = await client("registrar").from("student_requests").select("*, students(*)").neq("status", "waiting").order("id", { ascending: false }).limit(200);
+      if (failed) fail(failed);
+      return [...data!, ...done!].map((r) => ({ ...toRequest(r), student: toStudent(r.students) }));
+    },
+    async decideRequest(id, approve, note) {
+      await call("registrar", "decide_request", { p_request: Number(id), p_approve: approve, p_note: note });
+      notify();
+    },
+    async getSubjects(term) {
+      const c = client("registrar");
+      const [now, { data: dates }] = await Promise.all([settings("registrar"), c.from("semesters").select("*")]);
+      const classes = classSemester(now.semester, dates?.find((r) => r.name === now.semester)?.classes_start, today());
+      const semester = term ?? classes;
+      const { error } = await c.from("subjects").select("id").limit(1);
+      if (error) fail(error, "students.sql");
+      const [subjects, taken, students] = await Promise.all([
+        rows((from, to) => c.from("subjects").select("*").eq("semester", semester).order("code").order("id").range(from, to)),
+        rows((from, to) => c.from("subject_students").select("*, subjects!inner(semester)").eq("subjects.semester", semester).order("subject_id").order("student_id").range(from, to)),
+        rows((from, to) => c.from("students").select("*").order("name").order("id").range(from, to)),
+      ]);
+      const of = new Map<number, string[]>();
+      for (const r of taken) of.set(r.subject_id, [...(of.get(r.subject_id) ?? []), r.student_id]);
+      return { semester, semesters: [...new Set([classes, now.semester])], subjects: subjects.map((r) => ({ ...toSubject(r), students: of.get(r.id) ?? [] })), students: students.map(toStudent) };
+    },
+    async saveSubject(given) {
+      const s = cleanSubject(given);
+      const id = await call("registrar", "save_subject", { p_id: s.id ? Number(s.id) : null, p_semester: s.semester, p_code: s.code, p_title: s.title, p_units: s.units, p_schedule: s.schedule, p_room: s.room, p_course: s.course });
+      notify();
+      return String(id);
+    },
+    async deleteSubject(id) {
+      await call("registrar", "delete_subject", { p_id: Number(id) });
+      notify();
+    },
+    async changeSubjectStudents(id, add, remove) {
+      await call("registrar", "change_subject_students", { p_subject: Number(id), p_add: add, p_remove: remove });
       notify();
     },
 
@@ -319,6 +406,7 @@ export function connectSupabase(url: string, key: string): ClearanceService {
     async setDisabled(username, disabled) { await mis("mis_set_disabled", { p_username: username, p_disabled: disabled }); },
     async saveDates(d) { await mis("mis_save_dates", { p_opens: d.opens || null, p_closes: d.closes || null, p_classes: d.classesStart || null }); },
     async addSemester(s) { await mis("mis_add_semester", { p_name: s.name, p_opens: s.opens || null, p_closes: s.closes || null, p_classes: s.classesStart || null }); },
+    async setMaxUnits(units) { await mis("mis_set_max_units", { p_units: Number.isInteger(units) ? units : null }); },
     async setService(service, open) { await mis("mis_set_service", { p_service: service, p_open: open }); },
     async saveAnnouncement(a) { await mis("mis_save_announcement", { p_id: a.id ? Number(a.id) : null, p_title: a.title, p_body: a.body, p_sender: a.sender, p_course: a.course, p_post_on: a.postOn || null }); },
     async deleteAnnouncement(id) { await mis("mis_delete_announcement", { p_id: Number(id) }); },

@@ -7,16 +7,21 @@ import { useData, useUsbScanner } from "../shared/hooks";
 import { goTo, pageLink, usePage } from "../shared/route";
 import { isStudentId } from "../shared/format";
 import { ScanPage } from "../shared/ScanPage";
+import { Requests, SubjectPage, Subjects } from "./RegistrarOffice";
 import { Loading, Notice, Portal, StaffHeader, Steps, StudentHeading } from "../shared/ui";
 
 export function RegistrarPortal() {
-  const [page, id] = usePage();
+  const [page = "scan", id, term] = usePage();
+  const on = page === "result" ? "scan" : page === "subject" ? "subjects" : page;
   return (
     <Portal portal="registrar">
       {(session, leave) => (
         <>
-          <StaffHeader portal="registrar" session={session} onSignOut={leave}><nav aria-label="Main"><a href={pageLink("scan")} aria-current="page">Scan</a></nav></StaffHeader>
-          {page === "result" && id ? <Result key={id} id={id} /> : <ScanPage portal="registrar" />}
+          <StaffHeader portal="registrar" session={session} onSignOut={leave}><nav aria-label="Main">
+            {[["scan", "Scan"], ["requests", "Requests"], ["subjects", "Subjects"]].map(([to, label]) => <a key={to} href={pageLink(to)} aria-current={on === to ? "page" : undefined}>{label}</a>)}
+          </nav></StaffHeader>
+          {page === "result" && id ? <Result key={id} id={id} />
+            : page === "requests" ? <Requests /> : page === "subjects" ? <Subjects key={id} term={id} /> : page === "subject" && id ? <SubjectPage key={id} id={id} term={term} /> : <ScanPage portal="registrar" />}
         </>
       )}
     </Portal>

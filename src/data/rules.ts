@@ -46,6 +46,12 @@ export const laterOffices = (office: OfficeId): OfficeId[] =>
 export const clearedCount = (steps: StepView[]) => steps.filter((s) => s.status === "cleared").length;
 export const isComplete = (steps: StepView[]) => clearedCount(steps) === OFFICES.length;
 
+/** Clearance is for the next semester, so until its classes start, the subjects are still last semester's. */
+export const classSemester = (semester: string, classesStart: string | undefined, today: string) =>
+  classesStart && today >= classesStart ? semester : previousSemester(semester);
+
+export const totalUnits = (list: { units: number }[]) => list.reduce((t, s) => t + s.units, 0);
+
 /** "2nd Sem 2026-2027" comes after "1st Sem 2026-2027". */
 export function previousSemester(name: string): string {
   const [, sem, from] = /^(1st|2nd) Sem (\d{4})/.exec(name) ?? [];
