@@ -2,14 +2,14 @@ import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, 
 import { useEffect, useState, type ReactNode } from "react";
 import { getMyPortal } from "../data/clearanceService";
 import { guidance } from "../data/offices";
-import { isComplete } from "../data/rules";
-import { LAST_SEMESTER } from "../data/sampleData";
-import type { OfficeRecord, StepView, Student } from "../data/types";
+import { isComplete, previousSemester } from "../data/rules";
+import { today } from "../data/checks";
+import type { Announcement, OfficeRecord, Semester, Student } from "../data/types";
 import { Barcode } from "../shared/Barcode";
-import { peso } from "../shared/format";
+import { dayMonth, peso } from "../shared/format";
 import { useData } from "../shared/hooks";
 import { pageLink, usePage } from "../shared/route";
-import { ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps, StudentHeading } from "../shared/ui";
+import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps, StudentHeading } from "../shared/ui";
 
 type Data = Awaited<ReturnType<typeof getMyPortal>>;
 const GUIDE_ICON = { next: CircleArrowRight, hold: OctagonAlert, complete: CircleCheck };
@@ -38,15 +38,15 @@ function Pages({ page, name, leave }: { page: string; name: string; leave: () =>
         : page === "clearance" ? <Clearance data={data} /> : !TITLES[page] ? <Home data={data} /> : (
           <main className="student-page">
             <h1>{TITLES[page]}</h1>
-            {page === "grades" ? <Grades grades={data.grades} /> : page === "fees" ? <Fees fees={data.fees} />
-              : page === "enrollment" ? <Enrollment data={data} /> : page === "calendar" ? <CalendarPage /> : <Profile student={data.student} />}
+            {page === "grades" ? <Grades data={data} /> : page === "fees" ? <Fees data={data} />
+              : page === "enrollment" ? <Enrollment data={data} /> : page === "calendar" ? <CalendarPage dates={data.dates} /> : <Profile student={data.student} />}
           </main>
         )}
       <nav className="tab-bar" aria-label="Main"><div>
         {TABS.map(([to, label, Icon]) => <a key={to} href={pageLink(to)} aria-current={page === to ? "page" : undefined}><span><Icon size={22} aria-hidden /></span>{label}</a>)}
         <button type="button" className={inMenu ? "on" : undefined} onClick={() => setMenu(true)}><span><Menu size={22} aria-hidden /></span>Menu</button>
       </div></nav>
-      {menu && <SideMenu page={page} name={name} student={data?.student} steps={data?.steps} leave={leave} onClose={() => setMenu(false)} />}
+      {menu && <SideMenu page={page} name={name} data={data} leave={leave} onClose={() => setMenu(false)} />}
     </>
   );
 }
@@ -57,7 +57,8 @@ const MENU: [string | null, [string, string, LucideIcon][]][] = [
   ["My records", [["profile", "Profile", User], ["grades", "Grades", Star], ["fees", "Fees", Wallet], ["calendar", "Calendar", Calendar]]],
 ];
 
-function SideMenu({ page, name, student, steps, leave, onClose }: { page: string; name: string; student?: Student; steps?: StepView[]; leave: () => void; onClose: () => void }) {
+function SideMenu({ page, name, data, leave, onClose }: { page: string; name: string; data?: Data; leave: () => void; onClose: () => void }) {
+  const { student, steps } = data ?? {};
   return (
     <Dialog title="Menu" className="side-menu" onClose={onClose}>
       <div className="side-head">
@@ -72,6 +73,7 @@ function SideMenu({ page, name, student, steps, leave, onClose }: { page: string
             {links.map(([to, label, Icon]) => (
               <a key={to} href={pageLink(to)} aria-current={page === to ? "page" : undefined} onClick={onClose}>
                 <Icon size={22} aria-hidden />{label}{to === "clearance" && steps && <strong>{steps.filter((x) => x.status === "cleared").length} of {steps.length}</strong>}
+                {to === "grades" && data && !data.gradesOpen && <span className="closed">Closed <Lock size={18} aria-hidden /></span>}
               </a>
             ))}
           </div>
@@ -100,11 +102,37 @@ function EnrollmentStatus({ data }: { data: Data }) {
 
 const balance = (fees: OfficeRecord[]) => fees.reduce((t, r) => t + r.amount! - r.paid!, 0);
 
+/** Also used by MIS to preview an announcement. */
+export function AnnouncementItem({ item }: { item: Omit<Announcement, "id"> }) {
+  const [month, day] = dayMonth(item.postOn).split(" ");
+  return <li><span className="date-tile"><span className="sr-only">Posted </span>{month}<b>{day}</b></span><div><strong>{item.title}</strong><span>{item.body}</span><span>From {item.sender}</span></div></li>;
+}
+
+const gradesFact = ({ grades, gradesOpen, semester }: Data) => {
+  const left = grades.filter((r) => !r.ok).length;
+  return !gradesOpen ? "Closed" : !grades.length ? "None yet" : left ? `${left} incomplete` : `${previousSemester(semester).slice(0, 7)} posted`;
+};
+
+function pastSemesters({ student: { course, section, year }, semester }: Data) {
+  const list: { term: string; info: string }[] = [];
+  let level = year;
+  for (let term = semester; ;) {
+    const before = previousSemester(term);
+    if (term.startsWith("1st")) level--;
+    if (level < 1) break;
+    list.push({ term: before, info: `${course} ${level}-${section}` });
+    term = before;
+  }
+  return list.map((x, i) => ({ ...x, info: `${x.info}, ${i === list.length - 1 ? "new student" : "continuing"}` }));
+}
+
 function Home({ data }: { data: Data }) {
   const { student, steps } = data;
   const g = guidance(steps);
   const kind = g.kind === "complete" ? "cleared" : g.kind;
   const owed = balance(data.fees);
+  const past = pastSemesters(data);
+  const coming = eventsOf(data.dates).find((e) => e.date >= today());
   return (
     <main className="student-page home">
       <div className="greeting"><Photo student={student} size={52} /><div><h1>Hello, {student.name.split(" ")[0]}</h1><p>{student.course} {student.year}-{student.section}, {student.id}</p></div></div>
@@ -121,16 +149,13 @@ function Home({ data }: { data: Data }) {
       <div className="home-side">
         <h2>My records</h2>
         <ul className="rows">
-          <Row to="grades" icon={Star} title="Grades" fact={data.grades.every((r) => r.ok) ? "1st Sem posted" : "1 incomplete"} />
-          <Row to="fees" icon={Wallet} title="Fees" fact={owed ? `${peso(owed)} unpaid` : "No balance"} />
-          <Row to="enrollment" icon={FileText} title="Enrollment" fact={student.year === 1 ? "1 past semester" : `${student.year * 2 - 1} past semesters`} />
-          <Row to="calendar" icon={Calendar} title="Calendar" fact={`Next: Jan ${nextEvent().day}`} />
+          <Row to="grades" icon={Star} title="Grades" fact={gradesFact(data)} />
+          <Row to="fees" icon={Wallet} title="Fees" fact={!data.fees.length ? "None recorded" : owed ? `${peso(owed)} unpaid` : "No balance"} />
+          <Row to="enrollment" icon={FileText} title="Enrollment" fact={past.length === 1 ? "1 past semester" : `${past.length || "No"} past semesters`} />
+          <Row to="calendar" icon={Calendar} title="Calendar" fact={coming && `Next: ${dayMonth(coming.date)}`} />
         </ul>
         <h2>Announcements</h2>
-        <ul className="rows notes">
-          <li><DateTile day={22} /><div><strong>Clearance is open until January 22</strong><span>Finish all five offices before you enroll.</span></div></li>
-          <li><DateTile day={8} /><div><strong>Return borrowed books by January 8</strong><span>The Library cannot clear unreturned books.</span></div></li>
-        </ul>
+        {data.announcements.length ? <ul className="rows notes">{data.announcements.map((x) => <AnnouncementItem key={x.id} item={x} />)}</ul> : <p className="muted">No announcements now.</p>}
       </div>
     </main>
   );
@@ -169,14 +194,18 @@ const Facts = ({ rows, stacked }: { rows: [string, ReactNode][]; stacked?: boole
 const PrintButton = ({ children }: { children: string }) => <button type="button" className="btn secondary" onClick={() => print()}><Printer size={20} aria-hidden />{children}</button>;
 const Tag = ({ ok, children }: { ok: boolean; children: ReactNode }) => <span className={`tag ${ok ? "cleared" : "hold"}`}>{ok ? <CircleCheck size={16} aria-hidden /> : <OctagonAlert size={16} aria-hidden />}{children}</span>;
 
-function Grades({ grades }: { grades: OfficeRecord[] }) {
+function Grades({ data }: { data: Data }) {
+  const { grades } = data;
+  const term = <p className="term">{previousSemester(data.semester)}</p>;
+  if (!data.gradesOpen) return <>{term}<Notice kind="locked" title="Grades are closed now">You can see them here when MIS opens them.</Notice></>;
+  if (!grades.length) return <>{term}<p className="muted">No grades are recorded for you yet.</p></>;
   const done = grades.filter((r) => r.grade !== undefined);
   const units = done.reduce((t, r) => t + r.units!, 0);
   const average = units ? done.reduce((t, r) => t + r.grade! * r.units!, 0) / units : null;
   const failed = done.some((r) => r.grade! > 3);
   const left = grades.length - done.length;
   return <>
-    <p className="term">{LAST_SEMESTER}</p>
+    {term}
     <section className="sum"><div><span>Semester average</span>
       <Tag ok={!left && !failed}>{left ? `${left} incomplete` : failed ? "See the Dean’s office" : `All ${units} units passed`}</Tag></div>
       <strong className="big">{average?.toFixed(2) ?? "None"}</strong></section>
@@ -185,11 +214,14 @@ function Grades({ grades }: { grades: OfficeRecord[] }) {
   </>;
 }
 
-function Fees({ fees }: { fees: OfficeRecord[] }) {
+function Fees({ data }: { data: Data }) {
+  const { fees } = data;
+  const term = <p className="term">{previousSemester(data.semester)}</p>;
+  if (!fees.length) return <>{term}<p className="muted">No fees are recorded for you yet. Ask the Cashier if you need your balance.</p></>;
   const owed = balance(fees);
   const paid = fees.reduce((t, r) => t + r.paid!, 0);
   return <>
-    <p className="term">{LAST_SEMESTER}</p>
+    {term}
     <section className="sum tall"><div className="line-head"><span>Balance</span><Tag ok={!owed}>{owed ? "Unpaid" : "Fully paid"}</Tag></div>
       <strong className={`big ${owed ? "hold-text" : ""}`}>{peso(owed)}</strong><p>{owed ? "Pay at the Cashier, then have your barcode scanned again." : "You have nothing to pay."}</p></section>
     <h2>Breakdown</h2>
@@ -199,15 +231,11 @@ function Fees({ fees }: { fees: OfficeRecord[] }) {
 }
 
 function Enrollment({ data }: { data: Data }) {
-  const { year, section, course } = data.student;
-  const count = year * 2 - 1;
-  const past = Array.from({ length: count }, (_, i) => {
-    const back = Math.floor((i + 1) / 2), start = 2026 - back;
-    return { term: `${i % 2 ? "2nd" : "1st"} Sem ${start}-${start + 1}`, info: `${course} ${year - back}-${section}, ${i === count - 1 ? "new student" : "continuing"}` };
-  });
+  const past = pastSemesters(data);
   return <>
     <section className="sum"><EnrollmentStatus data={data} /></section>
     <h2>Past and current</h2>
+    {!past.length && <p className="muted">This is your first semester.</p>}
     <ul className="rows terms">{past.map(({ term, info }, i) => {
       const text = <><span className="icon-box main"><FileText size={24} aria-hidden /></span><div><strong>{term}</strong><span>{info}</span></div></>;
       return <li key={term}>{i ? <div className="row">{text}</div> : <a href={pageLink("grades")} aria-label={`${term}, see subjects and grades`}>{text}<ChevronRight size={20} aria-hidden /></a>}</li>;
@@ -215,21 +243,24 @@ function Enrollment({ data }: { data: Data }) {
   </>;
 }
 
-const EVENTS: { day: number; title: string; detail: string; kind: string }[] = [
-  { day: 8, title: "Return borrowed books", detail: "Bring them to the Library.", kind: "main" },
-  { day: 22, title: "Last day of clearance", detail: "All five offices must clear you.", kind: "hold" },
-  { day: 25, title: "2nd Sem classes start", detail: "Main Campus", kind: "gold" },
-];
-const EVENT_YEAR = 2027, EVENT_MONTH = 0;
-const nextEvent = () => EVENTS.find((e) => new Date(EVENT_YEAR, EVENT_MONTH, e.day + 1) > new Date()) ?? EVENTS[EVENTS.length - 1];
-const DateTile = ({ day }: { day: number }) => <span className="date-tile" aria-hidden>Jan<b>{day}</b></span>;
+interface SchoolDate { date: string; title: string; detail: string; kind: string }
+const eventsOf = (d: Semester | null): SchoolDate[] => d ? [
+  { date: d.opens, title: "Clearance opens", detail: "Start at the Cashier or Library.", kind: "main" },
+  { date: d.closes, title: "Last day of clearance", detail: "All five offices must clear you.", kind: "hold" },
+  { date: d.classesStart, title: "Classes start", detail: d.name, kind: "gold" },
+] : [];
 
-function CalendarPage() {
+function CalendarPage({ dates }: { dates: Semester | null }) {
+  const all = eventsOf(dates);
+  const [start] = useState(() => (all.find((e) => e.date >= today())?.date ?? today()).slice(0, 7));
   const [shift, setShift] = useState(0);
-  const first = new Date(EVENT_YEAR, EVENT_MONTH + shift, 1);
+  const [y, m] = start.split("-").map(Number);
+  const first = new Date(y, m - 1 + shift, 1);
   const month = first.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  const days = new Date(EVENT_YEAR, EVENT_MONTH + shift + 1, 0).getDate();
-  const events = shift ? [] : EVENTS;
+  const days = new Date(y, m + shift, 0).getDate();
+  const prefix = `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, "0")}-`;
+  const events = all.filter((e) => e.date.startsWith(prefix));
+  const kindOf = (day: number) => events.find((e) => Number(e.date.slice(8)) === day)?.kind;
   return <>
     <section className="calendar">
       <div className="line-head"><h2 aria-live="polite">{month}</h2><div>
@@ -238,11 +269,11 @@ function CalendarPage() {
       </div></div>
       <div className="days" aria-hidden>
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => <span key={d} className="weekday">{d}</span>)}
-        {Array.from({ length: days }, (_, i) => <span key={i} style={i ? undefined : { gridColumnStart: first.getDay() + 1 }} className={events.find((e) => e.day === i + 1)?.kind}>{i + 1}</span>)}
+        {Array.from({ length: days }, (_, i) => <span key={i} style={i ? undefined : { gridColumnStart: first.getDay() + 1 }} className={kindOf(i + 1)}>{i + 1}</span>)}
       </div>
     </section>
-    <h2>{shift ? month : "This month"}</h2>
-    {events.length ? <ul className="rows events">{events.map((e) => <li key={e.day}><i className={e.kind} aria-hidden /><strong>Jan {e.day}</strong><div><strong>{e.title}</strong><span>{e.detail}</span></div></li>)}</ul>
+    <h2>Dates in {month}</h2>
+    {events.length ? <ul className="rows events">{events.map((e) => <li key={e.title}><i className={e.kind} aria-hidden /><strong>{dayMonth(e.date)}</strong><div><strong>{e.title}</strong><span>{e.detail}</span></div></li>)}</ul>
       : <p className="muted">No school dates this month.</p>}
   </>;
 }
@@ -254,6 +285,7 @@ function Profile({ student: s }: { student: Student }) {
     <Facts stacked rows={[["Program", `${s.program}, ${s.year}-${s.section}`], ["Campus", "NwSSU Main Campus"]]} />
     <h2>Contact</h2>
     <Facts stacked rows={[["Mobile number", s.phone || "Not given"], ["Email", s.email || "Not given"]]} />
-    <p className="muted">To correct your details, visit the Registrar.</p>
+    <ChangePasswordButton portal="student" />
+    <p className="muted">To correct your details, visit the MIS Office.</p>
   </>;
 }

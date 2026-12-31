@@ -54,7 +54,7 @@ function Result({ id }: { id: string }) {
           )}
           {next}
         </div>
-        <Steps steps={steps} layout="row" mine={undefined} />
+        <Steps steps={steps} layout="row" viewer />
       </div>
     </main>
   );

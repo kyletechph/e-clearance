@@ -1,14 +1,42 @@
 // Sample data saved in this browser. Used when no Supabase project is set up.
-import { DEMO_PASSWORD, SEMESTER, STAFF, STUDENTS, sampleRecords, sampleSteps } from "./sampleData";
+import { ANNOUNCEMENTS, DEMO_PASSWORD, SEMESTER, SEMESTERS, STAFF, STUDENTS, sampleRecords, sampleSteps } from "./sampleData";
+import { cleanStudent, checkDates, checkStaff, checkStudent, SEMESTER_NAME, today } from "./checks";
 import { PORTAL_NAMES, joinNames } from "./offices";
 import { ServiceError, UNDO_SECONDS } from "./service";
-import { laterOffices, statusOf, viewSteps, waitingFor } from "./rules";
-import type { ClearanceView, OfficeId, OfficeRecord, OfficeStudentView, PortalId, SavedStep, Session, StepView, Student } from "./types";
+import { isComplete, laterOffices, statusOf, viewSteps, waitingFor } from "./rules";
+import type { AccountState, Activity, ActivityKind, Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, OfficeStudentView, PortalId, PortalSettings, SavedStep, Semester, SemesterRow, Session, StaffAccount, StepView, Student, StudentPortalView } from "./types";
 
-const DB_KEY = "eclearance.db.v1";
+const DB_KEY = "eclearance.db.v2";
 const sessionKey = (portal: PortalId) => `eclearance.session.${portal}`;
 
-interface Db { steps: SavedStep[]; records: OfficeRecord[] }
+interface Account { username: string; name: string; portal: PortalId; password: string; lastSignIn?: string; disabled?: boolean; mustChange?: boolean }
+interface Db {
+  steps: SavedStep[];
+  records: OfficeRecord[];
+  students: Student[];
+  accounts: Account[];
+  semesters: Semester[];
+  settings: PortalSettings;
+  announcements: Announcement[];
+  log: Activity[];
+}
+
+const describe = (s: { status: string; reason?: string }) => (s.status === "cleared" ? "Marked as cleared" : `Put on hold: ${s.reason}`);
+
+function sampleDb(): Db {
+  const steps = sampleSteps();
+  const lastSignIn = steps[0].at;
+  return {
+    steps, records: sampleRecords(), students: STUDENTS, semesters: SEMESTERS, announcements: ANNOUNCEMENTS,
+    settings: { semester: SEMESTER, clearanceOpen: true, gradesOpen: true },
+    accounts: [
+      ...STAFF.map((s) => ({ ...s, password: DEMO_PASSWORD, lastSignIn })),
+      // Liza has never signed in.
+      ...STUDENTS.map((s, i) => ({ username: s.id, name: s.name, portal: "student" as const, password: DEMO_PASSWORD, ...(i ? { lastSignIn } : {}) })),
+    ],
+    log: steps.map((s, i): Activity => ({ id: String(i + 1), at: s.at, who: s.by, portal: s.office, kind: s.status, what: describe(s), studentId: s.studentId })),
+  };
+}
 
 // ---------- storage: shared by every portal in this browser ----------
 
@@ -31,7 +59,7 @@ function load(): Db {
     const saved = storage("localStorage").getItem(DB_KEY);
     if (saved) return JSON.parse(saved) as Db;
   } catch { /* unreadable data: start again from the sample */ }
-  const fresh: Db = { steps: sampleSteps(), records: sampleRecords() };
+  const fresh = sampleDb();
   storage("localStorage").setItem(DB_KEY, JSON.stringify(fresh));
   return fresh;
 }
@@ -53,7 +81,7 @@ export function subscribe(onChange: () => void): () => void {
 }
 
 export async function resetDemo(): Promise<void> {
-  save({ steps: sampleSteps(), records: sampleRecords() });
+  save(sampleDb());
 }
 
 // ---------- sign in ----------
@@ -64,16 +92,29 @@ export function currentSession(portal: PortalId): Session | null {
 }
 
 export async function signIn(portal: PortalId, username: string, password: string): Promise<Session> {
-  const name = username.trim().toLowerCase();
-  const account: Session | undefined =
-    STAFF.find((s) => s.username === name) ??
-    STUDENTS.filter((s) => s.id === name).map((s) => ({ portal: "student" as const, username: s.id, name: s.name }))[0];
-  if (!account || password !== DEMO_PASSWORD)
+  const db = load();
+  const account = db.accounts.find((a) => a.username === username.trim().toLowerCase());
+  if (!account || password !== account.password)
     throw new ServiceError(portal === "student" ? "The student ID or password is not correct." : "The username or password is not correct.");
+  if (account.disabled) throw new ServiceError("This account is disabled. Go to the MIS Office.");
   if (account.portal !== portal)
     throw new ServiceError(`This is a ${account.portal === "student" ? "student" : PORTAL_NAMES[account.portal]} account. It cannot open this portal.`);
-  const session: Session = { portal, username: account.username, name: account.name };
+  const session: Session = { portal, username: account.username, name: account.name, ...(account.mustChange ? { mustChange: true } : {}) };
   storage("sessionStorage").setItem(sessionKey(portal), JSON.stringify(session));
+  save({ ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, lastSignIn: new Date().toISOString() } : a)) });
+  return session;
+}
+
+export async function changePassword(portal: PortalId, current: string, next: string): Promise<Session> {
+  const { username } = requireSession(portal);
+  const db = load();
+  const account = db.accounts.find((a) => a.username === username)!;
+  if (account.password !== current) throw new ServiceError("The current password is not correct.");
+  if (next.length < 8) throw new ServiceError("Use a new password with 8 or more characters.");
+  if (next === current) throw new ServiceError("Choose a password that is different from the current one.");
+  const session: Session = { portal, username, name: account.name };
+  storage("sessionStorage").setItem(sessionKey(portal), JSON.stringify(session));
+  save(logged({ ...db, accounts: db.accounts.map((a) => (a === account ? { ...a, password: next, mustChange: false } : a)) }, session, "account", "Changed their own password", portal === "student" ? username : undefined));
   return session;
 }
 
@@ -83,31 +124,41 @@ export async function signOut(portal: PortalId): Promise<void> {
 
 function requireSession(portal: PortalId): Session {
   const s = currentSession(portal);
-  if (!s) throw new ServiceError("You are signed out. Sign in again.");
-  return s;
+  const account = s && load().accounts.find((a) => a.username === s.username);
+  if (!s || !account || account.disabled) throw new ServiceError("You are signed out. Sign in again.");
+  return { ...s, name: account.name };
 }
+
+const logged = (db: Db, by: Session, kind: ActivityKind, what: string, studentId?: string): Db => ({
+  ...db, log: [...db.log, { id: String(db.log.length + 1), at: new Date().toISOString(), who: by.name, portal: by.portal, kind, what, ...(studentId ? { studentId } : {}) }],
+});
 
 // ---------- reading ----------
 
-const stepsOf = (db: Db, studentId: string) => db.steps.filter((s) => s.studentId === studentId && s.semester === SEMESTER);
+const stepsOf = (db: Db, studentId: string) => db.steps.filter((s) => s.studentId === studentId && s.semester === db.settings.semester);
 const recordsOf = (db: Db, office: OfficeId, studentId: string) => db.records.filter((r) => r.office === office && r.studentId === studentId);
 const view = (db: Db, student: Student): ClearanceView => {
   const saved = stepsOf(db, student.id);
   const undoUntil = (s: StepView) => (saved.find((x) => x.office === s.office)?.previous !== undefined ? { undoUntil: Date.parse(s.at!) + UNDO_SECONDS * 1000 } : {});
-  return { student, semester: SEMESTER, steps: viewSteps(saved).map((s) => ({ ...s, ...undoUntil(s) })) };
+  return { student, semester: db.settings.semester, open: db.settings.clearanceOpen, steps: viewSteps(saved).map((s) => ({ ...s, ...undoUntil(s) })) };
 };
 
 /** Students can read only their own clearance, fees and grades. */
-export async function getMyPortal(): Promise<ClearanceView & { fees: OfficeRecord[]; grades: OfficeRecord[] }> {
+export async function getMyPortal(): Promise<StudentPortalView> {
   const { username } = requireSession("student");
   const db = load();
-  const student = STUDENTS.find((s) => s.id === username)!;
-  return { ...view(db, student), fees: recordsOf(db, "cashier", username), grades: recordsOf(db, "dean", username) };
+  const student = db.students.find((s) => s.id === username)!;
+  const { gradesOpen, semester } = db.settings;
+  return {
+    ...view(db, student), fees: recordsOf(db, "cashier", username), grades: gradesOpen ? recordsOf(db, "dean", username) : [], gradesOpen,
+    dates: db.semesters.find((s) => s.name === semester) ?? null,
+    announcements: newestFirst(db.announcements.filter((a) => a.postOn <= today() && (!a.course || a.course === student.course))),
+  };
 }
 
 export async function findStudent(portal: OfficeId | "registrar", id: string): Promise<Student | null> {
   requireSession(portal);
-  return STUDENTS.find((s) => s.id === id.trim()) ?? null;
+  return load().students.find((s) => s.id === id.trim()) ?? null;
 }
 
 export async function getOfficeStudent(office: OfficeId, id: string): Promise<OfficeStudentView | null> {
@@ -120,15 +171,16 @@ export async function getOfficeStudent(office: OfficeId, id: string): Promise<Of
 export async function getOfficeStudents(office: OfficeId): Promise<OfficeStudentView[]> {
   requireSession(office);
   const db = load();
-  return STUDENTS.map((s) => ({ ...view(db, s), records: recordsOf(db, office, s.id) }));
+  return db.students.map((s) => ({ ...view(db, s), records: recordsOf(db, office, s.id) }));
 }
 
 export async function getOfficeHistory(office: OfficeId): Promise<{ student: Student; step: StepView }[]> {
   requireSession(office);
-  return load().steps
-    .filter((s) => s.office === office && s.semester === SEMESTER)
+  const db = load();
+  return db.steps
+    .filter((s) => s.office === office && s.semester === db.settings.semester)
     .sort((a, b) => b.at.localeCompare(a.at))
-    .map((step) => ({ student: STUDENTS.find((s) => s.id === step.studentId)!, step }));
+    .map((step) => ({ student: db.students.find((s) => s.id === step.studentId)!, step }));
 }
 
 /** The Registrar can only read. There is no function that lets the Registrar change a step. */
@@ -140,22 +192,18 @@ export async function getEnrollmentResult(id: string): Promise<ClearanceView | n
 // ---------- office decisions ----------
 
 function decide(office: OfficeId, studentId: string, status: "cleared" | "hold", reason?: string) {
-  const { name } = requireSession(office);
-  if (!STUDENTS.some((s) => s.id === studentId)) throw new ServiceError("This student was not found.");
+  const me = requireSession(office);
   const db = load();
+  if (!db.students.some((s) => s.id === studentId)) throw new ServiceError("This student was not found.");
+  if (!db.settings.clearanceOpen) throw new ServiceError("Clearance is closed. Ask MIS to open it.");
   const steps = stepsOf(db, studentId);
   const waiting = waitingFor(steps, office);
   if (waiting.length) throw new ServiceError(`Waiting for ${joinNames(waiting.map((o) => PORTAL_NAMES[o]))}.`);
   if (statusOf(steps, office) === "cleared") throw new ServiceError(`${PORTAL_NAMES[office]} already cleared this student.`);
   const old = steps.find((s) => s.office === office);
   const { previous: _, ...previous } = old ?? ({} as SavedStep);
-  save({
-    ...db,
-    steps: [
-      ...db.steps.filter((s) => s !== old),
-      { studentId, semester: SEMESTER, office, status, ...(reason ? { reason } : {}), at: new Date().toISOString(), by: name, previous: old ? previous : null },
-    ],
-  });
+  const step: SavedStep = { studentId, semester: db.settings.semester, office, status, ...(reason ? { reason } : {}), at: new Date().toISOString(), by: me.name, previous: old ? previous : null };
+  save(logged({ ...db, steps: [...db.steps.filter((s) => s !== old), step] }, me, status, describe(step), studentId));
 }
 
 export async function markCleared(office: OfficeId, studentId: string): Promise<void> {
@@ -169,7 +217,7 @@ export async function putOnHold(office: OfficeId, studentId: string, reason: str
 
 /** Takes back this office's last decision, only for a few seconds and only if no later office has acted. */
 export async function undoDecision(office: OfficeId, studentId: string): Promise<void> {
-  requireSession(office);
+  const me = requireSession(office);
   const db = load();
   const steps = stepsOf(db, studentId);
   const step = steps.find((s) => s.office === office);
@@ -177,7 +225,7 @@ export async function undoDecision(office: OfficeId, studentId: string): Promise
     throw new ServiceError("It is too late to undo this.");
   if (steps.some((s) => laterOffices(office).includes(s.office)))
     throw new ServiceError("The next office already updated this student, so this cannot be undone.");
-  save({ ...db, steps: [...db.steps.filter((s) => s !== step), ...(step.previous ? [step.previous] : [])] });
+  save(logged({ ...db, steps: [...db.steps.filter((s) => s !== step), ...(step.previous ? [step.previous] : [])] }, me, "undo", `Undid: ${step.status === "cleared" ? "marked as cleared" : "put on hold"}`, studentId));
 }
 
 // ---------- office records ----------
@@ -185,7 +233,7 @@ export async function undoDecision(office: OfficeId, studentId: string): Promise
 const money = (n: number) => Math.round(n * 100) / 100;
 
 export async function addPayment(studentId: string, amount: number, receipt: string): Promise<void> {
-  requireSession("cashier");
+  const me = requireSession("cashier");
   const db = load();
   const unpaid = recordsOf(db, "cashier", studentId).filter((r) => !r.ok);
   const balance = money(unpaid.reduce((t, r) => t + r.amount! - r.paid!, 0));
@@ -200,12 +248,12 @@ export async function addPayment(studentId: string, amount: number, receipt: str
     const ok = paid >= r.amount!;
     return [r.id, { ...r, paid, ok, state: ok ? "Paid" : "Unpaid", ...(pay ? { note: `Receipt ${receipt.trim()}` } : {}) }];
   }));
-  save({ ...db, records: db.records.map((r) => updated.get(r.id) ?? r) });
+  save(logged({ ...db, records: db.records.map((r) => updated.get(r.id) ?? r) }, me, "record", `Added payment of PHP ${amount.toFixed(2)}. Receipt ${receipt.trim()}`, studentId));
 }
 
 /** Settles a book, fine, missed event or incomplete grade. This never clears the student. */
 export async function settleRecord(office: Exclude<OfficeId, "cashier">, recordId: string, first: string, second: string): Promise<void> {
-  requireSession(office);
+  const me = requireSession(office);
   const db = load();
   const record = db.records.find((r) => r.id === recordId && r.office === office);
   if (!record) throw new ServiceError("This record was not found.");
@@ -220,5 +268,158 @@ export async function settleRecord(office: Exclude<OfficeId, "cashier">, recordI
     change.grade = grade;
     change.state = `Grade: ${grade.toFixed(2)}`;
   }
-  save({ ...db, records: db.records.map((r) => (r === record ? { ...r, ...change } : r)) });
+  save(logged({ ...db, records: db.records.map((r) => (r === record ? { ...r, ...change } : r)) }, me, "record", `Updated ${record.title} to ${change.state}`, record.studentId));
+}
+
+// ---------- MIS: manages people and settings, and can never clear a student ----------
+
+const newestFirst = (list: Announcement[]) => [...list].sort((a, b) => b.postOn.localeCompare(a.postOn) || Number(b.id) - Number(a.id));
+const stateOf = (a?: Account): AccountState => (!a ? "none" : a.disabled ? "disabled" : a.lastSignIn ? "active" : "new");
+const temporaryPassword = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");
+
+export async function getSettings(): Promise<PortalSettings> {
+  requireSession("mis");
+  return load().settings;
+}
+
+export async function getMisStudents(semester?: string): Promise<MisStudent[]> {
+  requireSession("mis");
+  const db = load();
+  const accounts = new Map(db.accounts.map((a) => [a.username, a]));
+  return db.students.map((student) => {
+    const account = accounts.get(student.id);
+    return { student, account: stateOf(account), lastSignIn: account?.lastSignIn, steps: viewSteps(db.steps.filter((s) => s.studentId === student.id && s.semester === (semester ?? db.settings.semester))) };
+  });
+}
+
+export async function getMisStudent(id: string): Promise<MisStudent | null> {
+  return (await getMisStudents()).find((s) => s.student.id === id) ?? null;
+}
+
+export async function getStaff(): Promise<StaffAccount[]> {
+  requireSession("mis");
+  return load().accounts.filter((a) => a.portal !== "student").map((a) => ({ username: a.username, name: a.name, portal: a.portal, account: stateOf(a), lastSignIn: a.lastSignIn }));
+}
+
+export async function getSemesters(): Promise<SemesterRow[]> {
+  requireSession("mis");
+  const db = load();
+  return [...db.semesters].reverse().map((s) => ({
+    ...s, current: s.name === db.settings.semester,
+    completed: db.students.filter((x) => isComplete(viewSteps(db.steps.filter((p) => p.studentId === x.id && p.semester === s.name)))).length,
+  }));
+}
+
+export async function getAnnouncements(): Promise<Announcement[]> {
+  requireSession("mis");
+  return newestFirst(load().announcements);
+}
+
+/** One day, one student, or the latest 200. */
+export async function getActivity({ day, studentId }: { day?: string; studentId?: string }): Promise<Activity[]> {
+  requireSession("mis");
+  const list = load().log.filter((a) => (!day || today(new Date(a.at)) === day) && (!studentId || a.studentId === studentId))
+    .sort((a, b) => b.at.localeCompare(a.at) || Number(b.id) - Number(a.id));
+  return day ? list : list.slice(0, 200);
+}
+
+export async function addStudents(list: Student[], onProgress?: (done: number) => void): Promise<NewLogin[]> {
+  const me = requireSession("mis");
+  let db = load();
+  const logins = list.map((given) => {
+    const student = cleanStudent(given);
+    const problem = checkStudent(student, db.students.find((s) => s.id === student.id)?.name);
+    if (problem) throw new ServiceError(`${problem}.`);
+    const password = temporaryPassword();
+    db = logged({ ...db, students: [...db.students, student], accounts: [...db.accounts, { username: student.id, name: student.name, portal: "student", password, mustChange: true }] }, me, "account", `Added student ${student.name}`, student.id);
+    return { username: student.id, password };
+  });
+  save(db);
+  onProgress?.(list.length);
+  return logins;
+}
+
+export async function editStudent(given: Student): Promise<void> {
+  const me = requireSession("mis");
+  const db = load();
+  const student = cleanStudent(given);
+  const problem = checkStudent(student);
+  if (problem) throw new ServiceError(`${problem}.`);
+  save(logged({ ...db, students: db.students.map((s) => (s.id === student.id ? student : s)), accounts: db.accounts.map((a) => (a.username === student.id ? { ...a, name: student.name } : a)) }, me, "account", "Edited student details", student.id));
+}
+
+export async function addStaff(username: string, name: string, portal: PortalId): Promise<NewLogin> {
+  const me = requireSession("mis");
+  const db = load();
+  const id = username.trim().toLowerCase();
+  checkStaff(id, name);
+  if (db.accounts.some((a) => a.username === id)) throw new ServiceError(`The username ${id} is already used.`);
+  const password = temporaryPassword();
+  save(logged({ ...db, accounts: [...db.accounts, { username: id, name: name.trim(), portal, password, mustChange: true }] }, me, "account", `Added staff account ${id}`));
+  return { username: id, password };
+}
+
+export async function editStaff(username: string, name: string): Promise<void> {
+  const me = requireSession("mis");
+  if (!name.trim()) throw new ServiceError("Enter the full name.");
+  const db = load();
+  save(logged({ ...db, accounts: db.accounts.map((a) => (a.username === username ? { ...a, name: name.trim() } : a)) }, me, "account", `Edited staff account ${username}`));
+}
+
+export async function resetPassword(username: string): Promise<NewLogin> {
+  const me = requireSession("mis");
+  if (username === me.username) throw new ServiceError("Use Change password for your own account.");
+  const db = load();
+  const password = temporaryPassword();
+  save(logged({ ...db, accounts: db.accounts.map((a) => (a.username === username ? { ...a, password, mustChange: true } : a)) }, me, "account", `Reset password of ${username}`, db.students.some((s) => s.id === username) ? username : undefined));
+  return { username, password };
+}
+
+export async function setDisabled(username: string, disabled: boolean): Promise<void> {
+  const me = requireSession("mis");
+  if (username === me.username) throw new ServiceError("You cannot disable your own account.");
+  const db = load();
+  save(logged({ ...db, accounts: db.accounts.map((a) => (a.username === username ? { ...a, disabled } : a)) }, me, "account", `${disabled ? "Disabled" : "Enabled"} account ${username}`, db.students.some((s) => s.id === username) ? username : undefined));
+}
+
+export async function saveDates(dates: Omit<Semester, "name">): Promise<void> {
+  const me = requireSession("mis");
+  checkDates(dates);
+  const db = load();
+  save(logged({ ...db, semesters: db.semesters.map((s) => (s.name === db.settings.semester ? { name: s.name, opens: dates.opens, closes: dates.closes, classesStart: dates.classesStart } : s)) }, me, "portal", "Changed the clearance dates"));
+}
+
+/** Every student begins again at 0 of 5. Old clearances stay saved. Clearance starts closed. */
+export async function addSemester(semester: Semester): Promise<void> {
+  const me = requireSession("mis");
+  const db = load();
+  if (!SEMESTER_NAME.test(semester.name)) throw new ServiceError("Write the semester like 1st Sem 2027-2028.");
+  checkDates(semester);
+  if (db.semesters.some((s) => s.name === semester.name)) throw new ServiceError(`${semester.name} already exists.`);
+  save(logged({ ...db, semesters: [...db.semesters, semester], settings: { ...db.settings, semester: semester.name, clearanceOpen: false } }, me, "portal", `Started ${semester.name}`));
+}
+
+export async function setService(service: "clearance" | "grades", open: boolean): Promise<void> {
+  const me = requireSession("mis");
+  const db = load();
+  save(logged({ ...db, settings: { ...db.settings, [service === "clearance" ? "clearanceOpen" : "gradesOpen"]: open } }, me, "portal", `${open ? "Opened" : "Closed"} ${service}${service === "clearance" ? ` for ${db.settings.semester}` : ""}`));
+}
+
+export async function saveAnnouncement(given: Omit<Announcement, "id"> & { id?: string }): Promise<void> {
+  const me = requireSession("mis");
+  const a = { ...given, title: given.title.trim(), body: given.body.trim() };
+  if (!a.title) throw new ServiceError("Enter a title.");
+  if (!a.body) throw new ServiceError("Enter a message.");
+  if (!a.postOn) throw new ServiceError("Choose the date to post.");
+  const db = load();
+  const id = a.id ?? String(Math.max(0, ...db.announcements.map((x) => Number(x.id))) + 1);
+  save(logged({ ...db, announcements: [...db.announcements.filter((x) => x.id !== id), { ...a, id }] }, me, "portal", `Saved announcement: ${a.title}`));
+}
+
+export async function deleteAnnouncement(id: string): Promise<void> {
+  const me = requireSession("mis");
+  const db = load();
+  const old = db.announcements.find((a) => a.id === id);
+  if (!old) throw new ServiceError("This announcement was not found.");
+  save(logged({ ...db, announcements: db.announcements.filter((a) => a !== old) }, me, "portal", `Deleted announcement: ${old.title}`));
 }

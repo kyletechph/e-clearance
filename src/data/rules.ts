@@ -45,3 +45,10 @@ export const laterOffices = (office: OfficeId): OfficeId[] =>
 
 export const clearedCount = (steps: StepView[]) => steps.filter((s) => s.status === "cleared").length;
 export const isComplete = (steps: StepView[]) => clearedCount(steps) === OFFICES.length;
+
+/** "2nd Sem 2026-2027" comes after "1st Sem 2026-2027". */
+export function previousSemester(name: string): string {
+  const [, sem, from] = /^(1st|2nd) Sem (\d{4})/.exec(name) ?? [];
+  if (!sem) return `2nd Sem ${Number(name.slice(-4)) - 1}-${name.slice(-4)}`; // before a summer
+  return sem === "2nd" ? `1st Sem ${from}-${Number(from) + 1}` : `2nd Sem ${Number(from) - 1}-${from}`;
+}

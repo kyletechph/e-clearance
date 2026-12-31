@@ -12,7 +12,10 @@ export const USES_SAMPLE_DATA = !(url && key);
 const service: ClearanceService = url && key ? connectSupabase(url, key) : sample;
 
 export const {
-  subscribe, resetDemo, currentSession, signIn, signOut,
+  subscribe, resetDemo, currentSession, signIn, signOut, changePassword,
   getMyPortal, findStudent, getOfficeStudent, getOfficeStudents, getOfficeHistory, getEnrollmentResult,
   markCleared, putOnHold, undoDecision, addPayment, settleRecord,
+  getSettings, getMisStudents, getMisStudent, getStaff, getSemesters, getAnnouncements, getActivity,
+  addStudents, editStudent, addStaff, editStaff, resetPassword, setDisabled,
+  saveDates, addSemester, setService, saveAnnouncement, deleteAnnouncement,
 } = service;

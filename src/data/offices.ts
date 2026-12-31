@@ -3,7 +3,7 @@ import type { OfficeId, PortalId, StepView } from "./types";
 import { isComplete } from "./rules";
 
 export const PORTAL_NAMES: Record<PortalId, string> = {
-  student: "Student Portal", cashier: "Cashier", library: "Library", sbo: "SBO", csc: "CSC", dean: "Dean", registrar: "Registrar",
+  student: "Student Portal", cashier: "Cashier", library: "Library", sbo: "SBO", csc: "CSC", dean: "Dean", registrar: "Registrar", mis: "MIS Admin",
 };
 
 export const PLACES: Record<OfficeId, string> = {
@@ -32,7 +32,7 @@ export const OFFICE_TEXT: Record<OfficeId, OfficeText> = {
   library: { menu: "Books", about: "Books that students borrowed this semester.", checkTitle: "Borrowed books", columns: ["Book", "Due"], problem: "Not returned", fine: "Returned", allGood: "No books to return", action: "Mark returned", dialog: "Mark this book as returned", fields: ["Date returned", "Book condition"] },
   sbo: { menu: "Fines", about: "Fines and membership fees recorded by the SBO.", checkTitle: "SBO records", columns: ["Record", "Details"], problem: "Unpaid", fine: "Settled", allGood: "No unpaid fines", action: "Mark paid", dialog: "Mark this fine as paid", fields: ["Received by", "Receipt number"] },
   csc: { menu: "Attendance", about: "Required college events this semester.", checkTitle: "College events", columns: ["Event", "Date"], problem: "Missed", fine: "Attended", allGood: "No missed events", action: "Add excuse", dialog: "Add an excuse", fields: ["Reason", "Approved by"] },
-  dean: { menu: "Grades", about: "Grades that students need before the next semester.", checkTitle: "Grades, 1st Sem 2026-2027", columns: ["Subject", "Units"], problem: "Incomplete", fine: "Complete", allGood: "All grades complete", action: "Update grade", dialog: "Update a grade", fields: ["Final grade", "Teacher"] },
+  dean: { menu: "Grades", about: "Grades that students need before the next semester.", checkTitle: "Grades, last semester", columns: ["Subject", "Units"], problem: "Incomplete", fine: "Complete", allGood: "All grades complete", action: "Update grade", dialog: "Update a grade", fields: ["Final grade", "Teacher"] },
 };
 
 export const joinNames = (names: string[]) =>

@@ -1,4 +1,4 @@
-import { Check, CircleCheck, OctagonAlert, Printer, ScanBarcode, Search, Undo2 } from "lucide-react";
+import { Check, OctagonAlert, ScanBarcode, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { addPayment, getOfficeHistory, getOfficeStudent, getOfficeStudents, markCleared, putOnHold, settleRecord, undoDecision } from "../data/clearanceService";
 import { OFFICE_TEXT, OPENS_AFTER, PORTAL_NAMES, joinNames } from "../data/offices";
@@ -7,6 +7,7 @@ import type { OfficeId, OfficeRecord, OfficeStudentView, StepStatus, Student } f
 import { dateTime, isStudentId, peso, yearLevel } from "../shared/format";
 import { useAction, useData, useSecondsLeft, useUsbScanner } from "../shared/hooks";
 import { goTo, pageLink, usePage } from "../shared/route";
+import { Name, PageTitle, PrintButton, SearchBox, State, Table, matches } from "../shared/list";
 import { ScanPage } from "../shared/ScanPage";
 import { ClearedOf, Dialog, Loading, Notice, Portal, StaffHeader, StatusTag, Steps, StudentHeading } from "../shared/ui";
 
@@ -36,7 +37,9 @@ export function OfficePortal({ office }: { office: OfficeId }) {
 const balanceOf = (records: OfficeRecord[]) => records.reduce((t, r) => t + (r.amount ?? 0) - (r.paid ?? 0), 0);
 
 /** What this office's own records say about a student, in a few words. */
-function finding(office: OfficeId, records: OfficeRecord[]): { ok: boolean; text: string; reason: string } {
+function finding(office: OfficeId, records: OfficeRecord[]): { ok: boolean; none?: boolean; text: string; reason: string } {
+  // A new student has no fees or grades here yet. That must not look like "No balance".
+  if (!records.length && (office === "cashier" || office === "dean")) return { ok: true, none: true, text: office === "cashier" ? "No fees recorded yet" : "No grades recorded yet", reason: "" };
   const open = records.filter((r) => !r.ok);
   if (!open.length) return { ok: true, text: OFFICE_TEXT[office].allGood, reason: "" };
   if (office === "cashier") {
@@ -50,42 +53,18 @@ function finding(office: OfficeId, records: OfficeRecord[]): { ok: boolean; text
   return { ok: false, text: `Incomplete: ${titles}`, reason: `Incomplete grade: ${titles}` };
 }
 
-// ---------- shared list pieces ----------
-
-const matches = (s: Student, q: string) => `${s.name} ${s.id}`.toLowerCase().includes(q.trim().toLowerCase());
+// ---------- list pieces ----------
 
 function Toolbar({ query, onQuery, options, value, onChange }: { query: string; onQuery: (s: string) => void; options: string[]; value: string; onChange: (s: string) => void }) {
   return (
     <div className="toolbar">
-      <label className="search"><Search size={22} aria-hidden /><span className="sr-only">Search name or student ID</span>
-        <input type="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="Search name or student ID" />
-      </label>
+      <SearchBox label="Search name or student ID" value={query} onChange={onQuery} />
       <div className="filter" role="group" aria-label="Filter by status">
         {options.map((o) => <button type="button" key={o} aria-pressed={o === value} onClick={() => onChange(o)}>{o === value && <Check size={18} aria-hidden />}{o}</button>)}
       </div>
     </div>
   );
 }
-
-function Table({ columns, rows, empty, onClear }: { columns: string[]; rows: { key: string; cells: ReactNode[] }[]; empty: string; onClear?: () => void }) {
-  if (!rows.length) return <div className="panel empty"><h2>{empty}</h2>{onClear && <button type="button" className="btn secondary" onClick={onClear}>Clear search and filter</button>}</div>;
-  return (
-    <table>
-      <thead><tr>{columns.map((c, i) => <th key={i} scope="col">{c || <span className="sr-only">Action</span>}</th>)}</tr></thead>
-      <tbody>{rows.map((r) => <tr key={r.key}>{r.cells.map((c, i) => <td key={i} data-label={columns[i]}>{c}</td>)}</tr>)}</tbody>
-    </table>
-  );
-}
-
-const Name = ({ student }: { student: Student }) => <span className="name-cell"><strong>{student.name}</strong><span>{student.id}</span></span>;
-const State = ({ ok, children }: { ok: boolean; children: ReactNode }) => {
-  const Icon = ok ? CircleCheck : OctagonAlert;
-  return <span className={`state ${ok ? "cleared" : "hold"}`}><Icon size={20} aria-hidden />{children}</span>;
-};
-const PageTitle = ({ title, text, children }: { title: string; text: string; children?: ReactNode }) => (
-  <div className="page-title"><div><h1>{title}</h1><p className="muted">{text}</p></div>{children}</div>
-);
-const PrintButton = () => <button type="button" className="btn secondary print" onClick={() => print()}><Printer size={20} aria-hidden />Print list</button>;
 
 // ---------- waiting list ----------
 
@@ -105,6 +84,7 @@ function Waiting({ office }: { office: OfficeId }) {
   const name = office === "dean" ? "the Dean" : PORTAL_NAMES[office];
   return (
     <main className="page">
+      {data[0] && !data[0].open && <div className="page-notice"><Notice kind="locked" title="Clearance is closed">Nobody can be cleared until MIS opens it.</Notice></div>}
       <PageTitle title={ready ? `${ready} ${ready === 1 ? "student is" : "students are"} ready for ${name}` : `No students are ready for ${name}`}
         text={first ? "Cashier and Library can clear in any order." : `Students appear here as ready after ${office === "sbo" ? "Cashier and Library clear" : office === "csc" ? "SBO clears" : "CSC clears"} them.`}>
         <button type="button" className="btn" onClick={() => goTo("scan")}><ScanBarcode size={22} aria-hidden />Scan barcode</button>
@@ -118,7 +98,7 @@ function Waiting({ office }: { office: OfficeId }) {
           const saved = v.steps.filter((s) => s.status === "cleared" || s.status === "hold") as { office: OfficeId; status: "cleared" | "hold" }[];
           return { key: v.student.id, cells: [
             <Name student={v.student} />, `${v.student.course}, ${yearLevel(v.student.year)}`, <StatusTag status={status} />,
-            status === "locked" ? <span className="muted">Waiting for {joinNames(waitingFor(saved, office).map((o) => PORTAL_NAMES[o]))}</span> : <State ok={f.ok}>{f.text}</State>,
+            status === "locked" ? <span className="muted">Waiting for {joinNames(waitingFor(saved, office).map((o) => PORTAL_NAMES[o]))}</span> : f.none ? <span className="muted">{f.text}</span> : <State ok={f.ok}>{f.text}</State>,
             <a className="link" href={pageLink(`record/${v.student.id}`)} aria-label={`Open record of ${v.student.name}`}>{status === "locked" ? "View" : "Open record"}</a>,
           ] };
         })} />
@@ -153,13 +133,18 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
   const hold = (kind: string, label = "Put on Hold") => <button type="button" className={`btn ${kind}`} disabled={busy || locked} onClick={() => setHolding(true)}><OctagonAlert size={20} aria-hidden />{label}</button>;
 
   let decision: ReactNode;
-  if (holding && !locked && mine.status !== "cleared") {
+  if (holding && data.open && !locked && mine.status !== "cleared") {
     decision = <HoldForm initial={mine.reason ?? f.reason} busy={busy} onCancel={() => setHolding(false)}
       onSave={(reason) => void run(() => putOnHold(office, id, reason)).then((ok) => { if (ok) setHolding(false); })} />;
   } else if (mine.status === "cleared") {
     decision = <>
       <Notice kind="cleared" title={`Cleared by ${name}`} live>{dateTime(mine.at)}, {mine.by}.{isComplete(steps) && " Send the student to the Registrar."}</Notice>
       {scanNext("large")}{undo}
+    </>;
+  } else if (!data.open) {
+    decision = <>
+      <Notice kind="locked" title="Clearance is closed">Ask MIS to open it. You can still look at records.</Notice>
+      {scanNext("large")}
     </>;
   } else if (locked) {
     decision = <>
@@ -171,7 +156,7 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
   } else {
     decision = <>
       {mine.status === "hold" && <Notice kind="hold" title={`On hold by ${name}`}>{mine.reason}. {dateTime(mine.at)}</Notice>}
-      {f.ok ? <Notice kind="cleared" title={f.text}>From {office === "dean" ? "the Dean’s" : name} records</Notice>
+      {f.none ? <Notice kind="next" title={f.text}>Check your own files before you decide.</Notice> : f.ok ? <Notice kind="cleared" title={f.text}>From {office === "dean" ? "the Dean’s" : name} records</Notice>
         : mine.status !== "hold" && <Notice kind="hold" title={f.text}>From {office === "dean" ? "the Dean’s" : name} records</Notice>}
       <p className="muted">Check the records, then choose. Scanning does not clear the student.</p>
       {f.ok || mine.status === "hold"
@@ -242,6 +227,7 @@ function Records({ office }: { office: OfficeId }) {
   if (office === "cashier") {
     columns = ["Student", "Total fees", "Paid", "Balance", "State", ""];
     rows = found.map(({ student, records }) => {
+      if (!records.length) return { key: student.id, ok: true, cells: [<Name student={student} />, "None", "None", "None", <span className="muted">No fees yet</span>, null] };
       const total = records.reduce((t, r) => t + r.amount!, 0), balance = balanceOf(records), ok = records.every((r) => r.ok);
       return { key: student.id, ok, cells: [<Name student={student} />, peso(total), peso(total - balance), peso(balance), <State ok={ok}>{ok ? text.fine : text.problem}</State>, button(ok, student.name, () => setEditing({ student, balance }))] };
     });

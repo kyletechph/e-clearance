@@ -12,6 +12,7 @@ const LIST: [PortalId, string][] = [
   ["csc", "Opens after SBO"],
   ["dean", "Opens after CSC"],
   ["registrar", "Checks if the student can enroll"],
+  ["mis", "Manages students, staff and settings"],
 ];
 
 export function Directory() {

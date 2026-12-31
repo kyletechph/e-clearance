@@ -1,8 +1,8 @@
 // Made-up students and staff. Replace with real data when the database is connected.
-import type { OfficeId, OfficeRecord, PortalId, SavedStep, Student } from "./types";
+import type { Announcement, OfficeId, OfficeRecord, PortalId, SavedStep, Semester, Student } from "./types";
 
 export const SEMESTER = "2nd Sem 2026-2027";
-export const LAST_SEMESTER = "1st Sem 2026-2027";
+const LAST_SEMESTER = "1st Sem 2026-2027";
 export const DEMO_PASSWORD = "demo1234";
 
 const student = (id: string, name: string, program: string, course: string, year: number, section: string): Student => ({
@@ -28,6 +28,13 @@ export const STAFF: { username: string; name: string; portal: PortalId }[] = [
   { username: "csc", name: "Noel Garcia", portal: "csc" },
   { username: "dean", name: "Lorna Uy", portal: "dean" },
   { username: "registrar", name: "Elsa Navarro", portal: "registrar" },
+  { username: "mis", name: "Jun Perez", portal: "mis" },
+];
+
+export const SEMESTERS: Semester[] = [{ name: SEMESTER, opens: "2026-12-14", closes: "2027-01-22", classesStart: "2027-01-25" }];
+export const ANNOUNCEMENTS: Announcement[] = [
+  { id: "1", title: "Clearance is open until January 22", body: "Finish all five offices before you enroll.", sender: "MIS Office", course: null, postOn: "2026-12-14" },
+  { id: "2", title: "Return your borrowed books", body: "The Library cannot clear unreturned books.", sender: "University Library", course: null, postOn: "2026-12-14" },
 ];
 
 const [LIZA, PAOLO, ANA, GRACE, RAMON, CARLO, JENNY, MARCO] = STUDENTS.map((s) => s.id);

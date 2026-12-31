@@ -4,7 +4,7 @@ import type { ClearanceService } from "./clearanceService";
 import { PORTAL_NAMES } from "./offices";
 import { viewSteps } from "./rules";
 import { ServiceError, UNDO_SECONDS } from "./service";
-import type { ClearanceView, OfficeId, OfficeRecord, PortalId, SavedStep, Session, Student } from "./types";
+import type { Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, PortalId, PortalSettings, SavedStep, Semester, Session, Student } from "./types";
 
 const REFRESH_EVERY = 30_000;
 const PAGE = 1000;
@@ -19,9 +19,18 @@ const toRecord = (r: Row): OfficeRecord => ({
   amount: number(r.amount), paid: number(r.paid), units: number(r.units), grade: number(r.grade), note: r.note ?? undefined,
 });
 
+const toSemester = (r: Row): Semester => ({ name: r.name, opens: r.opens, closes: r.closes, classesStart: r.classes_start });
+const toAnnouncement = (r: Row): Announcement => ({ id: String(r.id), title: r.title, body: r.body, sender: r.sender, course: r.course, postOn: r.post_on });
+const toMisStudent = (r: Row): MisStudent => ({ student: toStudent(r), account: r.account, lastSignIn: r.last_sign_in ?? undefined, steps: viewSteps((r.steps as Row[]).map(toStep)) });
+
+/** The project has setup.sql but not mis.sql yet. */
+const NOT_SET_UP = ["PGRST202", "PGRST205", "42P01", "42883"];
+
 function fail(error: { message: string; code?: string }): never {
   // P0001 is a message written in setup.sql for people to read.
   if (error.code === "P0001") throw new ServiceError(error.message);
+  if (error.code && NOT_SET_UP.includes(error.code)) throw new ServiceError("Run supabase/mis.sql in Supabase first, then try again.");
+  if (error.code === "PGRST116") throw new ServiceError("You are signed out. Sign in again.");
   if (/fetch|network/i.test(error.message)) throw new ServiceError("Cannot reach the database. Check your internet, then try again.");
   if (/jwt/i.test(error.message)) throw new ServiceError("You are signed out. Sign in again.");
   console.error(error);
@@ -67,10 +76,10 @@ export function connectSupabase(url: string, key: string): ClearanceService {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
 
-  const semester = async (portal: PortalId): Promise<string> => {
-    const { data, error } = await client(portal).from("settings").select("semester").single();
+  const settings = async (portal: PortalId): Promise<PortalSettings> => {
+    const { data, error } = await client(portal).from("settings").select("*").single();
     if (error) fail(error);
-    return data!.semester;
+    return { semester: data!.semester, clearanceOpen: data!.clearance_open !== false, gradesOpen: data!.grades_open !== false };
   };
   const steps = async (portal: PortalId, term: string, studentId?: string) =>
     (await rows((from, to) => {
@@ -82,8 +91,8 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       const q = client(portal).from("office_records").select("*");
       return (studentId ? q.eq("student_id", studentId) : q).order("id").range(from, to);
     })).map(toRecord);
-  const view = (portal: PortalId, student: Student, term: string, saved: SavedStep[]): ClearanceView => ({
-    student, semester: term,
+  const view = (portal: PortalId, student: Student, now: PortalSettings, saved: SavedStep[]): ClearanceView => ({
+    student, semester: now.semester, open: now.clearanceOpen,
     steps: viewSteps(saved).map((s) => (s.office === portal && s.at ? { ...s, undoUntil: undoUntil.get(`${portal} ${student.id}`) } : s)),
   });
 
@@ -94,9 +103,18 @@ export function connectSupabase(url: string, key: string): ClearanceService {
   }
 
   async function call(portal: PortalId, name: string, input: Row) {
-    const { error } = await client(portal).rpc(name, input);
+    const { data, error } = await client(portal).rpc(name, input);
     if (error) fail(error);
+    return data;
   }
+
+  /** A change made by MIS. Every open screen loads again after it. */
+  async function mis(name: string, input: Row) {
+    const data = await call("mis", name, input);
+    notify();
+    return data;
+  }
+  const studentInput = (s: Student) => ({ name: s.name, program: s.program, course: s.course, year: s.year, section: s.section, email: s.email, phone: s.phone });
 
   async function decide(office: OfficeId, studentId: string, status: "cleared" | "hold", reason?: string) {
     await call(office, "decide_step", { p_student: studentId, p_status: status, p_reason: reason ?? null });
@@ -134,17 +152,25 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       const c = client(portal);
       const { data, error } = await c.auth.signInWithPassword({ email: `${username.trim().toLowerCase()}@eclearance.local`, password });
       if (error) {
+        if (error.code === "user_banned") throw new ServiceError("This account is disabled. Go to the MIS Office.");
         if (error.status === 400) throw new ServiceError(portal === "student" ? "The student ID or password is not correct." : "The username or password is not correct.");
         if (error.status === 429) throw new ServiceError("Too many tries. Wait a few minutes, then try again.");
         fail(error);
       }
-      const { data: account, error: noAccount } = await c.from("accounts").select("username, name, portal").eq("user_id", data!.user!.id).maybeSingle();
+      const { data: account, error: noAccount } = await c.from("accounts").select("*").eq("user_id", data!.user!.id).maybeSingle();
       if (noAccount || account?.portal !== portal) {
         await c.auth.signOut({ scope: "local" });
         if (noAccount) fail(noAccount);
         throw new ServiceError(account ? `This is a ${account.portal === "student" ? "student" : PORTAL_NAMES[account.portal as PortalId]} account. It cannot open this portal.` : "This account has no portal yet. Ask MIS for help.");
       }
-      const session: Session = { portal, username: account.username, name: account.name };
+      const session: Session = { portal, username: account.username, name: account.name, ...(account.must_change ? { mustChange: true } : {}) };
+      sessionStorage.setItem(sessionKey(portal), JSON.stringify(session));
+      return session;
+    },
+
+    async changePassword(portal, current, next) {
+      await call(portal, "change_my_password", { p_current: current, p_new: next });
+      const { mustChange: _, ...session } = currentSession(portal)!;
       sessionStorage.setItem(sessionKey(portal), JSON.stringify(session));
       return session;
     },
@@ -157,38 +183,48 @@ export function connectSupabase(url: string, key: string): ClearanceService {
     async getMyPortal() {
       const id = currentSession("student")?.username;
       if (!id) throw new ServiceError("You are signed out. Sign in again.");
-      const [student, term, mine] = await Promise.all([findStudent("student", id), semester("student"), records("student", id)]);
+      const c = client("student");
+      const [student, now, mine, semesters, news] = await Promise.all([
+        findStudent("student", id), settings("student"), records("student", id),
+        c.from("semesters").select("*"), c.from("announcements").select("*").order("post_on", { ascending: false }).order("id", { ascending: false }).limit(20),
+      ]);
       if (!student) throw new ServiceError("Your record was not found. Ask the Registrar for help.");
-      return { ...view("student", student, term, await steps("student", term, id)), fees: mine.filter((r) => r.office === "cashier"), grades: mine.filter((r) => r.office === "dean") };
+      const optional = ({ data, error }: { data: Row[] | null; error: any }) => (error && !NOT_SET_UP.includes(error.code) ? fail(error) : data ?? []);
+      const dates = optional(semesters).find((r) => r.name === now.semester);
+      return {
+        ...view("student", student, now, await steps("student", now.semester, id)),
+        fees: mine.filter((r) => r.office === "cashier"), grades: mine.filter((r) => r.office === "dean"), gradesOpen: now.gradesOpen,
+        dates: dates ? toSemester(dates) : null, announcements: optional(news).map(toAnnouncement),
+      };
     },
 
     findStudent,
 
     async getOfficeStudent(office, id) {
-      const [student, term, mine] = await Promise.all([findStudent(office, id), semester(office), records(office, id)]);
-      return student && { ...view(office, student, term, await steps(office, term, id)), records: mine };
+      const [student, now, mine] = await Promise.all([findStudent(office, id), settings(office), records(office, id)]);
+      return student && { ...view(office, student, now, await steps(office, now.semester, id)), records: mine };
     },
 
     async getOfficeStudents(office) {
-      const term = await semester(office);
+      const now = await settings(office);
       const [students, saved, mine] = await Promise.all([
-        rows((from, to) => client(office).from("students").select("*").order("name").order("id").range(from, to)), steps(office, term), records(office),
+        rows((from, to) => client(office).from("students").select("*").order("name").order("id").range(from, to)), steps(office, now.semester), records(office),
       ]);
       const group = <T extends { studentId: string }>(list: T[]) => list.reduce((m, x) => m.set(x.studentId, [...(m.get(x.studentId) ?? []), x]), new Map<string, T[]>());
       const stepsOf = group(saved), recordsOf = group(mine);
-      return students.map(toStudent).map((s) => ({ ...view(office, s, term, stepsOf.get(s.id) ?? []), records: recordsOf.get(s.id) ?? [] }));
+      return students.map(toStudent).map((s) => ({ ...view(office, s, now, stepsOf.get(s.id) ?? []), records: recordsOf.get(s.id) ?? [] }));
     },
 
     async getOfficeHistory(office) {
-      const term = await semester(office);
+      const { semester: term } = await settings(office);
       const list = await rows((from, to) => client(office).from("clearance_steps").select("*, students(*)").eq("semester", term).eq("office", office)
         .order("decided_at", { ascending: false }).order("student_id").range(from, to));
       return list.map((r) => ({ student: toStudent(r.students), step: toStep(r) }));
     },
 
     async getEnrollmentResult(id) {
-      const [student, term] = await Promise.all([findStudent("registrar", id), semester("registrar")]);
-      return student && view("registrar", student, term, await steps("registrar", term, student.id));
+      const [student, now] = await Promise.all([findStudent("registrar", id), settings("registrar")]);
+      return student && view("registrar", student, now, await steps("registrar", now.semester, student.id));
     },
 
     markCleared: (office, studentId) => decide(office, studentId, "cleared"),
@@ -206,5 +242,69 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       await call(office, "settle_record", { p_record: Number(recordId), p_first: first, p_second: second });
       notify();
     },
+
+    // ---------- MIS ----------
+
+    getSettings: () => settings("mis"),
+    getMisStudents: async (term) => (await rows((from, to) => client("mis").rpc("mis_students", { p_semester: term ?? null }).order("name").order("id").range(from, to))).map(toMisStudent),
+    async getMisStudent(id) {
+      const { data, error } = await client("mis").rpc("mis_students", { p_semester: null }).eq("id", id);
+      if (error) fail(error);
+      return data?.length ? toMisStudent(data[0]) : null;
+    },
+    getStaff: async () => ((await call("mis", "mis_staff", {})) as Row[]).map((r) => ({ username: r.username, name: r.name, portal: r.portal, account: r.account, lastSignIn: r.last_sign_in ?? undefined })),
+    getSemesters: async () => ((await call("mis", "mis_semesters", {})) as Row[]).map((r) => ({ ...toSemester(r), current: r.is_current, completed: Number(r.completed) })),
+    getAnnouncements: async () => (await rows((from, to) => client("mis").from("announcements").select("*").order("post_on", { ascending: false }).order("id", { ascending: false }).range(from, to))).map(toAnnouncement),
+    async getActivity({ day, studentId }) {
+      const query = () => {
+        let q = client("mis").from("activity_log").select("*");
+        if (studentId) q = q.eq("student_id", studentId);
+        if (day) {
+          const start = new Date(`${day}T00:00:00+08:00`);
+          q = q.gte("at", start.toISOString()).lt("at", new Date(start.getTime() + 86_400_000).toISOString());
+        }
+        return q.order("at", { ascending: false }).order("id", { ascending: false });
+      };
+      let list: Row[];
+      if (day) list = await rows((from, to) => query().range(from, to));
+      else {
+        const { data, error } = await query().limit(200);
+        if (error) fail(error);
+        list = data!;
+      }
+      return list.map((r) => ({ id: String(r.id), at: r.at, who: r.who, portal: r.portal, kind: r.kind, what: r.what, studentId: r.student_id ?? undefined }));
+    },
+
+    /** In small groups, because making each password takes the database a moment. */
+    async addStudents(list, onProgress) {
+      const logins: NewLogin[] = [];
+      try {
+        for (let i = 0; i < list.length; i += 20) {
+          const added = (await call("mis", "mis_add_students", { p_students: list.slice(i, i + 20).map((s) => ({ id: s.id, ...studentInput(s) })) })) as Row[];
+          logins.push(...added.map((r) => ({ username: r.student_id, password: r.temporary_password })));
+          onProgress?.(logins.length);
+        }
+      } catch (e) {
+        if (!logins.length) throw e;
+        // Keep the passwords already made. The rest can be imported again.
+        throw Object.assign(new ServiceError(`${(e as Error).message} ${logins.length} of ${list.length} students were added before this.`), { logins });
+      } finally {
+        if (logins.length) notify();
+      }
+      return logins;
+    },
+    async editStudent(s) {
+      const i = studentInput(s);
+      await mis("mis_edit_student", { p_id: s.id, p_name: i.name, p_program: i.program, p_course: i.course, p_year: i.year, p_section: i.section, p_email: i.email, p_phone: i.phone });
+    },
+    addStaff: async (username, name, portal) => ({ username: username.trim().toLowerCase(), password: await mis("mis_add_staff", { p_username: username, p_name: name, p_portal: portal }) }),
+    async editStaff(username, name) { await mis("mis_edit_staff", { p_username: username, p_name: name }); },
+    resetPassword: async (username) => ({ username, password: await mis("mis_reset_password", { p_username: username }) }),
+    async setDisabled(username, disabled) { await mis("mis_set_disabled", { p_username: username, p_disabled: disabled }); },
+    async saveDates(d) { await mis("mis_save_dates", { p_opens: d.opens || null, p_closes: d.closes || null, p_classes: d.classesStart || null }); },
+    async addSemester(s) { await mis("mis_add_semester", { p_name: s.name, p_opens: s.opens || null, p_closes: s.closes || null, p_classes: s.classesStart || null }); },
+    async setService(service, open) { await mis("mis_set_service", { p_service: service, p_open: open }); },
+    async saveAnnouncement(a) { await mis("mis_save_announcement", { p_id: a.id ? Number(a.id) : null, p_title: a.title, p_body: a.body, p_sender: a.sender, p_course: a.course, p_post_on: a.postOn || null }); },
+    async deleteAnnouncement(id) { await mis("mis_delete_announcement", { p_id: Number(id) }); },
   };
 }

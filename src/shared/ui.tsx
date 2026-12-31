@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, CircleArrowRight, CircleCheck, Eye, EyeOff, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
-import { USES_SAMPLE_DATA, currentSession, resetDemo, signIn, signOut } from "../data/clearanceService";
+import { Check, CircleArrowRight, CircleCheck, Eye, EyeOff, KeyRound, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
+import { USES_SAMPLE_DATA, changePassword, currentSession, resetDemo, signIn, signOut } from "../data/clearanceService";
 import { OPENS_AFTER, PORTAL_NAMES } from "../data/offices";
 import { clearedCount } from "../data/rules";
 import { DEMO_PASSWORD } from "../data/sampleData";
@@ -64,14 +64,14 @@ export function ProgressBar({ steps }: { steps: StepView[] }) {
   return <div className="bar" aria-hidden>{steps.map((s) => <span key={s.office} className={s.status} />)}</div>;
 }
 
-/** The five offices in order. `mine` is the office looking at the screen. */
-export function Steps({ steps, mine, layout }: { steps: StepView[]; mine?: OfficeId; layout: "slip" | "row" }) {
+/** The five offices in order. `mine` is the office looking at the screen. `viewer` is staff who only look. */
+export function Steps({ steps, mine, layout, viewer }: { steps: StepView[]; mine?: OfficeId; layout: "slip" | "row"; viewer?: boolean }) {
   const detail = (s: StepView) => {
     if (s.status === "cleared") return dateTime(s.at);
     if (s.status === "hold") return s.reason;
     if (s.status === "locked") return OPENS_AFTER[s.office];
     if (mine) return s.office === mine ? "You can clear this now" : "Student can go now";
-    return "You can go now";
+    return viewer ? "Student can go now" : "You can go now";
   };
   return (
     <ol className={`steps ${layout}`}>
@@ -116,7 +116,7 @@ export function Logo() {
   return <span className="logo" aria-hidden><GraduationCap size={24} /></span>;
 }
 
-const PORTALS: PortalId[] = ["student", ...OFFICES, "registrar"];
+const PORTALS: PortalId[] = ["student", ...OFFICES, "registrar", "mis"];
 
 /** Shown only with sample data. It disappears when Supabase is connected. */
 export function DemoBar({ portal }: { portal: PortalId }) {
@@ -135,13 +135,63 @@ export function DemoBar({ portal }: { portal: PortalId }) {
 /** Shows sign in first. Every portal has its own account and its own sign in. */
 export function Portal({ portal, children }: { portal: PortalId; children: (session: Session, leave: () => void) => ReactNode }) {
   const [session, setSession] = useState(() => currentSession(portal));
+  const leave = () => { void signOut(portal).then(() => setSession(null)); };
   useEffect(() => { document.title = `${PORTAL_NAMES[portal]} | NwSSU`; }, [portal]);
   return (
     <div className={`portal ${portal === "student" ? "for-student" : "for-staff"}`}>
       {USES_SAMPLE_DATA && <DemoBar portal={portal} />}
-      {session ? children(session, () => { void signOut(portal).then(() => setSession(null)); }) : <SignIn portal={portal} onDone={setSession} />}
+      {!session ? <SignIn portal={portal} onDone={setSession} />
+        : session.mustChange ? <FirstPassword portal={portal} name={session.name} onDone={setSession} onLeave={leave} />
+        : children(session, leave)}
     </div>
   );
+}
+
+function PasswordInput({ id, value, onChange, autoComplete }: { id: string; value: string; onChange: (s: string) => void; autoComplete: string }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="password">
+      <input id={id} type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} autoComplete={autoComplete} />
+      <button type="button" aria-pressed={show} aria-label="Show password" onClick={() => setShow(!show)}>{show ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}{show ? "Hide" : "Show"}</button>
+    </div>
+  );
+}
+
+function PasswordForm({ portal, first, onDone, cancel }: { portal: PortalId; first?: boolean; onDone: (s: Session) => void; cancel: ReactNode }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const { busy, error, run } = useAction();
+  return (
+    <form noValidate onSubmit={(e) => { e.preventDefault(); void run(async () => onDone(await changePassword(portal, current, next))); }}>
+      <h2>{first ? "Choose your own password" : "Change password"}</h2>
+      {first && <p>You signed in with a temporary password. Choose one that only you know.</p>}
+      <div className="field"><label htmlFor="current">{first ? "Temporary password" : "Current password"}</label><PasswordInput id="current" value={current} onChange={setCurrent} autoComplete="current-password" /></div>
+      <div className="field"><label htmlFor="next">New password</label><span className="help">Use 8 or more characters.</span><PasswordInput id="next" value={next} onChange={setNext} autoComplete="new-password" /></div>
+      <div role="alert">{error && <Notice kind="hold" title={error} />}</div>
+      <div className="buttons"><button className="btn" disabled={busy}>Save password</button>{cancel}</div>
+    </form>
+  );
+}
+
+function FirstPassword({ portal, name, onDone, onLeave }: { portal: PortalId; name: string; onDone: (s: Session) => void; onLeave: () => void }) {
+  return (
+    <main className="sign-in">
+      <div className="sign-in-brand"><Logo /><h1>Welcome, {name.split(" ")[0]}</h1><p>Northwest Samar State University</p></div>
+      <PasswordForm portal={portal} first onDone={onDone} cancel={<button type="button" className="btn secondary" onClick={onLeave}>Sign out</button>} />
+    </main>
+  );
+}
+
+export function ChangePasswordButton({ portal, className = "btn secondary" }: { portal: PortalId; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  return <>
+    <button type="button" className={className} onClick={() => { setOpen(true); setDone(false); }}><KeyRound size={20} aria-hidden />Change password</button>
+    {open && <Dialog title="Change password" onClose={() => setOpen(false)}>
+      {done ? <><Notice kind="cleared" title="Password changed" live>Use the new one next time you sign in.</Notice><div className="buttons"><button type="button" className="btn" onClick={() => setOpen(false)}>Done</button></div></>
+        : <PasswordForm portal={portal} onDone={() => setDone(true)} cancel={<button type="button" className="btn secondary" onClick={() => setOpen(false)}>Cancel</button>} />}
+    </Dialog>}
+  </>;
 }
 
 const DEMO_STUDENTS = [["2026-9305-1", "Liza, not started"], ["2025-9142-1", "Ana, SBO is next"], ["2025-9264-1", "Grace, on hold"], ["2024-9187-1", "Marco, complete"]];
@@ -150,7 +200,6 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
   const isStudent = portal === "student";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [show, setShow] = useState(false);
   const [forgot, setForgot] = useState(false);
   const { busy, error, setError, run } = useAction();
   const enter = (u: string, p: string) => void run(async () => onDone(await signIn(portal, u, p)));
@@ -161,17 +210,14 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
   };
   return (
     <main className="sign-in">
-      <div className="sign-in-brand"><Logo /><h1>{isStudent ? "NwSSU Student Portal" : `${PORTAL_NAMES[portal]} Portal`}</h1><p>Northwest Samar State University</p></div>
+      <div className="sign-in-brand"><Logo /><h1>{isStudent ? "NwSSU Student Portal" : portal === "mis" ? "MIS Admin" : `${PORTAL_NAMES[portal]} Portal`}</h1><p>Northwest Samar State University</p></div>
       <form onSubmit={submit} noValidate>
         <h2>Sign in</h2>
         <label className="field">{isStudent ? "Student ID" : "Username"}
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" placeholder={isStudent ? "2026-0000-1" : undefined} />
         </label>
         <div className="field"><label htmlFor="password">Password</label>
-          <div className="password">
-            <input id="password" type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-            <button type="button" aria-pressed={show} aria-label="Show password" onClick={() => setShow(!show)}>{show ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}{show ? "Hide" : "Show"}</button>
-          </div>
+          <PasswordInput id="password" value={password} onChange={setPassword} autoComplete="current-password" />
         </div>
         <button type="button" className="link forgot" onClick={() => setForgot(true)}>Forgot password?</button>
         <div role="alert">{error && <Notice kind="hold" title={error} />}</div>
@@ -187,7 +233,7 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
       </form>
       {forgot && <Dialog title="Forgot password" onClose={() => setForgot(false)}>
         <h2>Forgot your password?</h2>
-        <p>Bring your school ID to the MIS Office. They will give you a new password.</p>
+        <p>{portal === "mis" ? "Ask another MIS admin to reset it." : "Bring your school ID to the MIS Office. They will give you a new password."}</p>
         <div className="buttons"><button type="button" className="btn" onClick={() => setForgot(false)}>Back to sign in</button></div>
       </Dialog>}
     </main>
