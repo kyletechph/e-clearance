@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Check, CircleArrowRight, CircleCheck, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
+import { USES_SAMPLE_DATA, currentSession, resetDemo, signIn, signOut } from "../data/clearanceService";
+import { OPENS_AFTER, PORTAL_NAMES } from "../data/offices";
+import { clearedCount } from "../data/rules";
+import { DEMO_PASSWORD } from "../data/sampleData";
+import { OFFICES, type OfficeId, type PortalId, type Session, type StepStatus, type StepView, type Student } from "../data/types";
+import { dateTime, yearLevel } from "./format";
+import { useAction } from "./hooks";
+import { portalLink } from "./route";
+
+export const STATUS: Record<StepStatus, { label: string; Icon: LucideIcon }> = {
+  cleared: { label: "Cleared", Icon: CircleCheck },
+  hold: { label: "On Hold", Icon: OctagonAlert },
+  next: { label: "Next", Icon: CircleArrowRight },
+  locked: { label: "Locked", Icon: Lock },
+};
+
+export function StatusTag({ status }: { status: StepStatus }) {
+  const { label, Icon } = STATUS[status];
+  return <span className={`tag ${status}`}><Icon size={16} aria-hidden />{label}</span>;
+}
+
+export function Notice({ kind, title, children, live }: { kind: StepStatus; title: string; children?: ReactNode; live?: boolean }) {
+  const { Icon } = STATUS[kind];
+  return (
+    <div className={`notice ${kind}`} role={live ? "status" : undefined}>
+      <Icon size={24} aria-hidden />
+      <div><strong>{title}</strong>{children && <p>{children}</p>}</div>
+    </div>
+  );
+}
+
+export function Photo({ student, size }: { student: Student; size: number }) {
+  return (
+    <svg className="photo" width={size} height={size * 1.2} viewBox="0 0 100 120" role="img" aria-label={`Photo of ${student.name} (placeholder)`}>
+      <rect width="100" height="120" rx="8" fill="#E3EFE8" />
+      <path d="M10 120c2-26 14-36 40-36s38 10 40 36z" fill="#fff" />
+      <path d="M42 70h16v18l-8 8-8-8z" fill="#84938B" />
+      <ellipse cx="50" cy="52" rx="19" ry="24" fill="#84938B" />
+      <path d="M29 52c-3-24 8-32 21-32s24 8 21 32c-3-12-8-16-21-16s-18 4-21 16z" fill="#4F5F57" />
+      <path d="m42 84 8 12 8-12" fill="none" stroke="#84938B" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+export function StudentHeading({ student, semester, size = 92 }: { student: Student; semester: string; size?: number }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { ref.current?.focus(); }, [student.id]);
+  return (
+    <div className="student">
+      <Photo student={student} size={size} />
+      <div>
+        <h1 ref={ref} tabIndex={-1}>{student.name}</h1>
+        <p className="student-id">{student.id}</p>
+        <p>{student.course}, {yearLevel(student.year)}</p>
+        <p className="muted">{semester}</p>
+      </div>
+    </div>
+  );
+}
+
+export function ProgressBar({ steps }: { steps: StepView[] }) {
+  return <div className="bar" aria-hidden>{steps.map((s) => <span key={s.office} className={s.status} />)}</div>;
+}
+
+/** The five offices in order. `mine` is the office looking at the screen. */
+export function Steps({ steps, mine, layout }: { steps: StepView[]; mine?: OfficeId; layout: "slip" | "row" }) {
+  const detail = (s: StepView) => {
+    if (s.status === "cleared") return dateTime(s.at);
+    if (s.status === "hold") return s.reason;
+    if (s.status === "locked") return OPENS_AFTER[s.office];
+    if (mine) return s.office === mine ? "You can clear this now" : "Student can go now";
+    return "You can go now";
+  };
+  return (
+    <ol className={`steps ${layout}`}>
+      {steps.map((s) => {
+        const { label } = STATUS[s.status];
+        const Icon = s.status === "cleared" ? Check : STATUS[s.status].Icon;
+        return (
+          <li key={s.office} className={s.status}>
+            <span className="node" aria-hidden><Icon size={20} /></span>
+            <div className="step-text"><strong>{PORTAL_NAMES[s.office]}</strong><span>{detail(s)}</span></div>
+            {s.status === "cleared" ? <span className="stamp">{label}</span> : <span className="step-word">{label}</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export const ClearedOf = ({ steps }: { steps: StepView[] }) => <>{clearedCount(steps)} of {OFFICES.length} cleared</>;
+
+export function Dialog({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return (
+    <dialog ref={ref} className={className} aria-label={title} onCancel={onClose} onClose={onClose}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <div className="dialog-body">{children}</div>
+    </dialog>
+  );
+}
+
+/** Appears only when loading takes a moment, so fast pages do not flash. */
+export const Loading = () => <main className="page loading" role="status">Loading…</main>;
+
+export function Logo() {
+  return <span className="logo" aria-hidden><GraduationCap size={24} /></span>;
+}
+
+const PORTALS: PortalId[] = ["student", ...OFFICES, "registrar"];
+
+/** Shown only with sample data. It disappears when Supabase is connected. */
+export function DemoBar({ portal }: { portal: PortalId }) {
+  return (
+    <div className="demo-bar">
+      <label>Demo: portal{" "}
+        <select value={portal} onChange={(e) => { location.href = portalLink(e.target.value as PortalId); }}>
+          {PORTALS.map((p) => <option key={p} value={p}>{PORTAL_NAMES[p]}</option>)}
+        </select>
+      </label>
+      <button type="button" onClick={() => { if (confirm("Reset all sample data in every portal?")) void resetDemo(); }}>Reset demo</button>
+    </div>
+  );
+}
+
+/** Shows sign in first. Every portal has its own account and its own sign in. */
+export function Portal({ portal, children }: { portal: PortalId; children: (session: Session, leave: () => void) => ReactNode }) {
+  const [session, setSession] = useState(() => currentSession(portal));
+  useEffect(() => { document.title = `${PORTAL_NAMES[portal]} | NwSSU`; }, [portal]);
+  return (
+    <div className={`portal ${portal === "student" ? "for-student" : "for-staff"}`}>
+      {USES_SAMPLE_DATA && <DemoBar portal={portal} />}
+      {session ? children(session, () => { void signOut(portal).then(() => setSession(null)); }) : <SignIn portal={portal} onDone={setSession} />}
+    </div>
+  );
+}
+
+const DEMO_STUDENTS = [["2026-9305-1", "Liza, not started"], ["2025-9142-1", "Ana, SBO is next"], ["2025-9264-1", "Grace, on hold"], ["2024-9187-1", "Marco, complete"]];
+
+function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => void }) {
+  const isStudent = portal === "student";
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const { busy, error, setError, run } = useAction();
+  const enter = (u: string, p: string) => void run(async () => onDone(await signIn(portal, u, p)));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!username.trim() || !password) return setError(isStudent ? "Enter your student ID and password." : "Enter your username and password.");
+    enter(username, password);
+  };
+  return (
+    <main className="sign-in">
+      <div className="sign-in-brand"><Logo /><p>Northwest Samar State University</p><h1>{isStudent ? "Student Portal" : `${PORTAL_NAMES[portal]} Portal`}</h1></div>
+      <form onSubmit={submit} noValidate>
+        <h2>Sign in</h2>
+        <label className="field">{isStudent ? "Student ID" : "Username"}
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" placeholder={isStudent ? "2026-0000-1" : undefined} />
+        </label>
+        <label className="field">Password
+          <input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+        </label>
+        <label className="check"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show password</label>
+        <div role="alert">{error && <Notice kind="hold" title={error} />}</div>
+        <button className="btn large" disabled={busy}>Sign in</button>
+        {USES_SAMPLE_DATA && <div className="demo-accounts">
+          <p>Demo accounts. The password for all of them is <strong>{DEMO_PASSWORD}</strong>.</p>
+          <div>
+            {(isStudent ? DEMO_STUDENTS : [[portal, `Sign in as ${PORTAL_NAMES[portal]}`]]).map(([id, label]) => (
+              <button type="button" key={id} className="btn secondary" disabled={busy} onClick={() => enter(id, DEMO_PASSWORD)}>{label}</button>
+            ))}
+          </div>
+        </div>}
+      </form>
+    </main>
+  );
+}
+
+export function StaffHeader({ portal, session, onSignOut, children }: { portal: PortalId; session: Session; onSignOut: () => void; children?: ReactNode }) {
+  return (
+    <header className="staff-header">
+      <div className="inner">
+        <Logo />
+        <div className="office-name"><span>Northwest Samar State University</span><strong>{PORTAL_NAMES[portal]}</strong></div>
+        {children}
+        <div className="account"><span>{session.name}</span><button type="button" className="quiet" onClick={onSignOut}><LogOut size={20} aria-hidden />Sign out</button></div>
+      </div>
+    </header>
+  );
+}
