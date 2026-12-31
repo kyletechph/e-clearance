@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, CircleArrowRight, CircleCheck, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
+import { Check, CircleArrowRight, CircleCheck, Eye, EyeOff, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
 import { USES_SAMPLE_DATA, currentSession, resetDemo, signIn, signOut } from "../data/clearanceService";
 import { OPENS_AFTER, PORTAL_NAMES } from "../data/offices";
 import { clearedCount } from "../data/rules";
@@ -77,6 +77,12 @@ export function Steps({ steps, mine, layout }: { steps: StepView[]; mine?: Offic
     <ol className={`steps ${layout}`}>
       {steps.map((s) => {
         const { label } = STATUS[s.status];
+        if (layout === "row") return (
+          <li key={s.office} className={s.status}>
+            <div className="track"><StatusTag status={s.status} /><i aria-hidden /></div>
+            <div className="step-text"><strong>{PORTAL_NAMES[s.office]}</strong><span>{detail(s)}</span></div>
+          </li>
+        );
         const Icon = s.status === "cleared" ? Check : STATUS[s.status].Icon;
         return (
           <li key={s.office} className={s.status}>
@@ -145,6 +151,7 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const { busy, error, setError, run } = useAction();
   const enter = (u: string, p: string) => void run(async () => onDone(await signIn(portal, u, p)));
   const submit = (e: FormEvent) => {
@@ -154,16 +161,19 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
   };
   return (
     <main className="sign-in">
-      <div className="sign-in-brand"><Logo /><p>Northwest Samar State University</p><h1>{isStudent ? "Student Portal" : `${PORTAL_NAMES[portal]} Portal`}</h1></div>
+      <div className="sign-in-brand"><Logo /><h1>{isStudent ? "NwSSU Student Portal" : `${PORTAL_NAMES[portal]} Portal`}</h1><p>Northwest Samar State University</p></div>
       <form onSubmit={submit} noValidate>
         <h2>Sign in</h2>
         <label className="field">{isStudent ? "Student ID" : "Username"}
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" placeholder={isStudent ? "2026-0000-1" : undefined} />
         </label>
-        <label className="field">Password
-          <input type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-        </label>
-        <label className="check"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show password</label>
+        <div className="field"><label htmlFor="password">Password</label>
+          <div className="password">
+            <input id="password" type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            <button type="button" aria-pressed={show} aria-label="Show password" onClick={() => setShow(!show)}>{show ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}{show ? "Hide" : "Show"}</button>
+          </div>
+        </div>
+        <button type="button" className="link forgot" onClick={() => setForgot(true)}>Forgot password?</button>
         <div role="alert">{error && <Notice kind="hold" title={error} />}</div>
         <button className="btn large" disabled={busy}>Sign in</button>
         {USES_SAMPLE_DATA && <div className="demo-accounts">
@@ -175,6 +185,11 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
           </div>
         </div>}
       </form>
+      {forgot && <Dialog title="Forgot password" onClose={() => setForgot(false)}>
+        <h2>Forgot your password?</h2>
+        <p>Bring your school ID to the MIS Office. They will give you a new password.</p>
+        <div className="buttons"><button type="button" className="btn" onClick={() => setForgot(false)}>Back to sign in</button></div>
+      </Dialog>}
     </main>
   );
 }

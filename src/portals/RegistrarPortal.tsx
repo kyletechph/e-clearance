@@ -4,7 +4,7 @@ import { getEnrollmentResult } from "../data/clearanceService";
 import { PLACES, PORTAL_NAMES, joinNames } from "../data/offices";
 import { isComplete } from "../data/rules";
 import { useData, useUsbScanner } from "../shared/hooks";
-import { goTo, usePage } from "../shared/route";
+import { goTo, pageLink, usePage } from "../shared/route";
 import { isStudentId } from "../shared/format";
 import { ScanPage } from "../shared/ScanPage";
 import { Loading, Notice, Portal, StaffHeader, Steps, StudentHeading } from "../shared/ui";
@@ -15,7 +15,7 @@ export function RegistrarPortal() {
     <Portal portal="registrar">
       {(session, leave) => (
         <>
-          <StaffHeader portal="registrar" session={session} onSignOut={leave} />
+          <StaffHeader portal="registrar" session={session} onSignOut={leave}><nav aria-label="Main"><a href={pageLink("scan")} aria-current="page">Scan</a></nav></StaffHeader>
           {page === "result" && id ? <Result key={id} id={id} /> : <ScanPage portal="registrar" />}
         </>
       )}
