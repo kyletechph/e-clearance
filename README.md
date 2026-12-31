@@ -42,6 +42,18 @@ Open http://localhost:5173/. Every portal has its own sign in. Without Supabase 
 
 Sign in with `cashier`, `library`, `sbo`, `csc`, `dean`, `registrar` or `mis`, or a student ID such as `2026-9305-1`, and the password you typed in step 2 (step 4 for `mis`).
 
+## Put it online
+
+GitHub Pages hosts the site for free. Do **Connect Supabase** and **Before real use** first, because anyone can open the address.
+
+1. In this repository on GitHub, open **Settings**, then **Pages**. Under **Source**, choose **GitHub Actions**.
+2. Open **Settings**, then **Secrets and variables**, then **Actions**, then the **Variables** tab. Add these two with **New repository variable**:
+   - `VITE_SUPABASE_URL`: the project URL, like `https://abcdefgh.supabase.co`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`: the publishable (or anon) key. Never the secret or service_role key.
+3. Open the **Actions** tab, choose **Publish portal** and press **Run workflow**.
+
+The site opens at `https://<your GitHub name>.github.io/e-clearance/`, and each portal has its own address after that, like `/student/`. Every push to `main` updates it.
+
 ## What MIS does
 
 Sign in at `/mis/` to add or import students, add staff, reset passwords, disable accounts, change the clearance dates, start a new semester, post announcements, open or close clearance, grades and student requests, set the most units a student can take, and see the activity log.
@@ -72,5 +84,6 @@ Until the new classes start (the date MIS sets), students see the subjects of th
 
 - Remove the sample students and subjects and give every person their own password. The sample logins all share one.
 - In Supabase, turn off new sign ups under Authentication. A stranger's account sees nothing, but there is no reason to allow it.
-- Put the site on HTTPS, because phone cameras need it.
+- Use the HTTPS address, because phone cameras need it. GitHub Pages already uses HTTPS.
+- Get your school's written approval before you use its name and real student records online.
 - Handle student data under your school's privacy rules (Data Privacy Act of 2012).
