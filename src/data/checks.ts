@@ -1,6 +1,6 @@
 // Checks shared by the sample data, the forms and the student import. The database checks everything again.
 import { ServiceError } from "./service";
-import type { Semester, Student } from "./types";
+import type { NewRecord, OfficeId, OfficeRecord, Semester, Student } from "./types";
 
 export const SEMESTER_NAME = /^((1st|2nd) Sem \d{4}-\d{4}|Summer \d{4})$/;
 
@@ -30,6 +30,34 @@ export function checkStaff(username: string, name: string) {
 export function checkDates({ opens, closes, classesStart }: Omit<Semester, "name">) {
   if (!opens || !closes || !classesStart) throw new ServiceError("Enter all three dates.");
   if (closes < opens) throw new ServiceError("Clearance must close after it opens.");
+}
+
+const shortDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const pesos = (n: number) => `PHP ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Checks a new office record, and makes it for each student. */
+export function makeRecords(office: OfficeId, r: NewRecord): Omit<OfficeRecord, "id" | "semester">[] {
+  const title = r.title.trim();
+  const amount = Math.round((r.amount ?? NaN) * 100) / 100;
+  if (!title) throw new ServiceError("Fill in the name of the record.");
+  if ((office === "library" || office === "csc") && !r.date) throw new ServiceError("Choose the date.");
+  if ((office === "cashier" || office === "sbo") && !(amount > 0 && amount < 1_000_000)) throw new ServiceError("Enter the amount.");
+  if (office === "dean" && !(Number.isInteger(r.units) && r.units! >= 1 && r.units! <= 12)) throw new ServiceError("Units must be 1 to 12.");
+  if (!r.students.length) throw new ServiceError("Choose at least one student.");
+  return r.students.map(({ id, value }) => {
+    const base = { office, studentId: id, title };
+    if (office === "cashier") return { ...base, info: "", ok: false, state: "Unpaid", amount, paid: 0 };
+    if (office === "library") return { ...base, info: shortDate(r.date!), ok: false, state: "Not returned" };
+    if (office === "sbo") return { ...base, info: pesos(amount), ok: Boolean(r.paid), state: r.paid ? "Paid" : "Unpaid" };
+    if (office === "csc") {
+      if (value !== "attended" && value !== "missed") throw new ServiceError("Choose attended or missed for every student.");
+      return { ...base, info: shortDate(r.date!), ok: value === "attended", state: value === "attended" ? "Attended" : "Missed" };
+    }
+    const units = r.units!, info = `${units} ${units === 1 ? "unit" : "units"}`, mark = value.trim();
+    if (!mark) return { ...base, info, ok: false, state: "Incomplete", units };
+    if (!/^[1-5](\.\d{1,2})?$/.test(mark) || Number(mark) > 5) throw new ServiceError(`Enter a grade from 1.00 to 5.00 for ${id}.`);
+    return { ...base, info, ok: true, state: `Grade: ${Number(mark).toFixed(2)}`, units, grade: Number(mark) };
+  });
 }
 
 // ---------- student list files (CSV) ----------

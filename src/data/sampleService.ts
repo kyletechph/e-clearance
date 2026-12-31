@@ -1,12 +1,12 @@
 // Sample data saved in this browser. Used when no Supabase project is set up.
 import { ANNOUNCEMENTS, DEMO_PASSWORD, SEMESTER, SEMESTERS, STAFF, STUDENTS, sampleRecords, sampleSteps } from "./sampleData";
-import { cleanStudent, checkDates, checkStaff, checkStudent, SEMESTER_NAME, today } from "./checks";
+import { cleanStudent, checkDates, checkStaff, checkStudent, makeRecords, SEMESTER_NAME, today } from "./checks";
 import { PORTAL_NAMES, joinNames } from "./offices";
 import { ServiceError, UNDO_SECONDS } from "./service";
 import { isComplete, laterOffices, statusOf, viewSteps, waitingFor } from "./rules";
-import type { AccountState, Activity, ActivityKind, Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, OfficeStudentView, PortalId, PortalSettings, SavedStep, Semester, SemesterRow, Session, StaffAccount, StepView, Student, StudentPortalView } from "./types";
+import type { AccountState, Activity, ActivityKind, Announcement, ClearanceView, MisStudent, NewLogin, NewRecord, OfficeId, OfficeRecord, OfficeStudentView, PortalId, PortalSettings, SavedStep, Semester, SemesterRow, Session, StaffAccount, StepView, Student, StudentPortalView } from "./types";
 
-const DB_KEY = "eclearance.db.v2";
+const DB_KEY = "eclearance.db.v3";
 const sessionKey = (portal: PortalId) => `eclearance.session.${portal}`;
 
 interface Account { username: string; name: string; portal: PortalId; password: string; lastSignIn?: string; disabled?: boolean; mustChange?: boolean }
@@ -136,7 +136,7 @@ const logged = (db: Db, by: Session, kind: ActivityKind, what: string, studentId
 // ---------- reading ----------
 
 const stepsOf = (db: Db, studentId: string) => db.steps.filter((s) => s.studentId === studentId && s.semester === db.settings.semester);
-const recordsOf = (db: Db, office: OfficeId, studentId: string) => db.records.filter((r) => r.office === office && r.studentId === studentId);
+const recordsOf = (db: Db, office: OfficeId, studentId: string) => db.records.filter((r) => r.office === office && r.studentId === studentId && (!r.ok || r.semester === db.settings.semester));
 const view = (db: Db, student: Student): ClearanceView => {
   const saved = stepsOf(db, student.id);
   const undoUntil = (s: StepView) => (saved.find((x) => x.office === s.office)?.previous !== undefined ? { undoUntil: Date.parse(s.at!) + UNDO_SECONDS * 1000 } : {});
@@ -269,6 +269,36 @@ export async function settleRecord(office: Exclude<OfficeId, "cashier">, recordI
     change.state = `Grade: ${grade.toFixed(2)}`;
   }
   save(logged({ ...db, records: db.records.map((r) => (r === record ? { ...r, ...change } : r)) }, me, "record", `Updated ${record.title} to ${change.state}`, record.studentId));
+}
+
+/** Adds one record to one or many students. Students who already have it are skipped. */
+export async function addRecords(office: OfficeId, given: NewRecord): Promise<{ added: number; skipped: number }> {
+  const me = requireSession(office);
+  const db = load();
+  const { semester } = db.settings;
+  const list = makeRecords(office, given);
+  const unknown = list.find((r) => !db.students.some((s) => s.id === r.studentId));
+  if (unknown) throw new ServiceError(`No student found for ${unknown.studentId}.`);
+  const fresh = list.filter((r) => !db.records.some((o) => o.office === office && o.studentId === r.studentId && o.semester === semester
+    && o.title.toLowerCase() === r.title.toLowerCase() && (office === "cashier" || office === "dean" || o.info === r.info)));
+  const [one] = fresh;
+  if (one) {
+    const detail = office === "cashier" ? `, PHP ${one.amount!.toFixed(2)}` : office === "dean" ? "" : `, ${one.info}`;
+    const many = list.length > 1;
+    save(logged({ ...db, records: [...db.records, ...fresh.map((r) => ({ ...r, id: `${office}-${crypto.randomUUID()}`, semester }))] }, me, "record",
+      `Added ${one.title}${detail}${many ? ` for ${fresh.length} ${fresh.length === 1 ? "student" : "students"}` : ""}`, many ? undefined : one.studentId));
+  }
+  return { added: fresh.length, skipped: list.length - fresh.length };
+}
+
+/** For records added by mistake. The activity log keeps what was removed. */
+export async function removeRecord(office: OfficeId, recordId: string): Promise<void> {
+  const me = requireSession(office);
+  const db = load();
+  const old = db.records.find((r) => r.id === recordId && r.office === office);
+  if (!old) throw new ServiceError("This record was not found.");
+  if (old.paid) throw new ServiceError("This fee already has a payment, so it cannot be removed.");
+  save(logged({ ...db, records: db.records.filter((r) => r !== old) }, me, "record", `Removed ${old.title}${old.info ? `, ${old.info}` : ""} (${old.state})`, old.studentId));
 }
 
 // ---------- MIS: manages people and settings, and can never clear a student ----------

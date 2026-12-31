@@ -35,7 +35,7 @@ Open http://localhost:5173/. Every portal has its own sign in. Without Supabase 
 1. In Supabase, make a new project. Use a new one, not one that already has other data.
 2. Open `supabase/setup.sql`. Near the top, replace `TYPE-A-PASSWORD-HERE` with your own password (8 or more characters).
 3. In Supabase, open **SQL Editor**, paste the whole file and press **Run**. It should show 8 students and 14 logins.
-4. Do the same with `supabase/mis.sql`. It adds the MIS admin and its login, `mis`. If you ran `setup.sql` before, run only this file. It keeps your data.
+4. Do the same with `supabase/mis.sql`. It adds the MIS admin and its login, `mis`. Then run `supabase/records.sql`, which lets offices add records. If you ran some of these files before, run only the ones you have not run. They keep your data.
 5. In the project, copy `.env.example` and name the copy `.env.local`.
 6. In Supabase, press **Connect** and copy the project URL and the publishable (or anon) key into `.env.local`. Never use the secret or service_role key.
 7. Stop the app and run `npm run dev` again. The demo bar disappears when Supabase is connected.
@@ -48,10 +48,15 @@ Sign in at `/mis/` to add or import students, add staff, reset passwords, disabl
 
 A new or reset account gets a temporary password that is shown once. The person must choose their own password when they sign in.
 
+## What offices add
+
+Each office adds its own records from its list page: the Cashier adds fees, the Library adds borrowed books, SBO adds fines, CSC adds event attendance and the Dean adds grades. Fill in the record once, then tick one student or a whole class. Adding a record never clears or holds a student. In a new semester, only records that are still open carry over.
+
 ## Where things are
 
 - `supabase/setup.sql` has the tables, who can see what, and the clearance rules.
 - `supabase/mis.sql` adds what MIS can read and change. MIS can never clear a student.
+- `supabase/records.sql` lets each office add and remove its own records.
 - `src/data/clearanceService.ts` chooses Supabase or sample data. Screens use only this file.
 - `src/data/supabaseService.ts` reads and saves in Supabase. `src/data/sampleService.ts` does the same in the browser.
 - `src/portals/` has the Student, Office, Registrar and MIS portals. `src/entries/` starts each one.
@@ -61,5 +66,4 @@ A new or reset account gets a temporary password that is shown once. The person 
 - Remove the sample students and give every person their own password. The sample logins all share one.
 - In Supabase, turn off new sign ups under Authentication. A stranger's account sees nothing, but there is no reason to allow it.
 - Put the site on HTTPS, because phone cameras need it.
-- Fees, books, fines, events and grades of a new student are not entered from the app yet. Add them to the `office_records` table in Supabase.
 - Handle student data under your school's privacy rules (Data Privacy Act of 2012).

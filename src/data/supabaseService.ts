@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ClearanceService } from "./clearanceService";
 import { PORTAL_NAMES } from "./offices";
 import { viewSteps } from "./rules";
+import { makeRecords } from "./checks";
 import { ServiceError, UNDO_SECONDS } from "./service";
 import type { Announcement, ClearanceView, MisStudent, NewLogin, OfficeId, OfficeRecord, PortalId, PortalSettings, SavedStep, Semester, Session, Student } from "./types";
 
@@ -15,7 +16,7 @@ const toStudent = (r: Row): Student => ({ id: r.id, name: r.name, program: r.pro
 const toStep = (r: Row): SavedStep => ({ studentId: r.student_id, semester: r.semester, office: r.office, status: r.status, reason: r.reason ?? undefined, at: r.decided_at, by: r.decided_by });
 const number = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
 const toRecord = (r: Row): OfficeRecord => ({
-  id: String(r.id), office: r.office, studentId: r.student_id, title: r.title, info: r.info, ok: r.ok, state: r.state,
+  id: String(r.id), office: r.office, studentId: r.student_id, semester: r.semester ?? "", title: r.title, info: r.info, ok: r.ok, state: r.state,
   amount: number(r.amount), paid: number(r.paid), units: number(r.units), grade: number(r.grade), note: r.note ?? undefined,
 });
 
@@ -23,13 +24,13 @@ const toSemester = (r: Row): Semester => ({ name: r.name, opens: r.opens, closes
 const toAnnouncement = (r: Row): Announcement => ({ id: String(r.id), title: r.title, body: r.body, sender: r.sender, course: r.course, postOn: r.post_on });
 const toMisStudent = (r: Row): MisStudent => ({ student: toStudent(r), account: r.account, lastSignIn: r.last_sign_in ?? undefined, steps: viewSteps((r.steps as Row[]).map(toStep)) });
 
-/** The project has setup.sql but not mis.sql yet. */
+/** The project does not have every SQL file yet. */
 const NOT_SET_UP = ["PGRST202", "PGRST205", "42P01", "42883"];
 
-function fail(error: { message: string; code?: string }): never {
+function fail(error: { message: string; code?: string }, file = "mis.sql"): never {
   // P0001 is a message written in setup.sql for people to read.
   if (error.code === "P0001") throw new ServiceError(error.message);
-  if (error.code && NOT_SET_UP.includes(error.code)) throw new ServiceError("Run supabase/mis.sql in Supabase first, then try again.");
+  if (error.code && NOT_SET_UP.includes(error.code)) throw new ServiceError(`Run supabase/${file} in Supabase first, then try again.`);
   if (error.code === "PGRST116") throw new ServiceError("You are signed out. Sign in again.");
   if (/fetch|network/i.test(error.message)) throw new ServiceError("Cannot reach the database. Check your internet, then try again.");
   if (/jwt/i.test(error.message)) throw new ServiceError("You are signed out. Sign in again.");
@@ -104,7 +105,7 @@ export function connectSupabase(url: string, key: string): ClearanceService {
 
   async function call(portal: PortalId, name: string, input: Row) {
     const { data, error } = await client(portal).rpc(name, input);
-    if (error) fail(error);
+    if (error) fail(error, name === "add_records" || name === "remove_record" ? "records.sql" : undefined);
     return data;
   }
 
@@ -127,11 +128,14 @@ export function connectSupabase(url: string, key: string): ClearanceService {
 
     subscribe(onChange) {
       listeners.add(onChange);
+      // Adding a fee to a whole class sends many changes at once. Load again only once for all of them.
+      let soon = 0;
+      const onLive = () => { clearTimeout(soon); soon = window.setTimeout(onChange, 400); };
       const open = [...clients].filter(([portal]) => currentSession(portal)).map(([, c]) => ({
         c,
         channel: c.channel(`changes-${crypto.randomUUID()}`)
-          .on("postgres_changes", { event: "*", schema: "public", table: "clearance_steps" }, onChange)
-          .on("postgres_changes", { event: "*", schema: "public", table: "office_records" }, onChange)
+          .on("postgres_changes", { event: "*", schema: "public", table: "clearance_steps" }, onLive)
+          .on("postgres_changes", { event: "*", schema: "public", table: "office_records" }, onLive)
           .subscribe(),
       }));
       // A backup in case the live connection drops.
@@ -141,6 +145,7 @@ export function connectSupabase(url: string, key: string): ClearanceService {
       return () => {
         listeners.delete(onChange);
         clearInterval(timer);
+        clearTimeout(soon);
         removeEventListener("focus", refresh);
         open.forEach(({ c, channel }) => void c.removeChannel(channel));
       };
@@ -240,6 +245,17 @@ export function connectSupabase(url: string, key: string): ClearanceService {
     },
     async settleRecord(office, recordId, first, second) {
       await call(office, "settle_record", { p_record: Number(recordId), p_first: first, p_second: second });
+      notify();
+    },
+
+    async addRecords(office, given) {
+      makeRecords(office, given); // says what to fix before asking the database
+      const added: number = await call(office, "add_records", { p_title: given.title, p_date: given.date ?? null, p_amount: given.amount ?? null, p_units: given.units ?? null, p_paid: given.paid ?? false, p_rows: given.students });
+      notify();
+      return { added, skipped: given.students.length - added };
+    },
+    async removeRecord(office, recordId) {
+      await call(office, "remove_record", { p_record: Number(recordId) });
       notify();
     },
 

@@ -24,15 +24,16 @@ interface OfficeText {
   allGood: string;
   action: string;
   dialog: string;
+  add: { button: string; title: string; example: string };
   fields: [string, string];
 }
 
 export const OFFICE_TEXT: Record<OfficeId, OfficeText> = {
-  cashier: { menu: "Balances", about: "What each student still owes the school.", checkTitle: "School fees", columns: ["Fee", "Amount"], problem: "Unpaid", fine: "Paid", allGood: "No balance", action: "Add payment", dialog: "Add payment", fields: ["Amount received", "Official receipt number"] },
-  library: { menu: "Books", about: "Books that students borrowed this semester.", checkTitle: "Borrowed books", columns: ["Book", "Due"], problem: "Not returned", fine: "Returned", allGood: "No books to return", action: "Mark returned", dialog: "Mark this book as returned", fields: ["Date returned", "Book condition"] },
-  sbo: { menu: "Fines", about: "Fines and membership fees recorded by the SBO.", checkTitle: "SBO records", columns: ["Record", "Details"], problem: "Unpaid", fine: "Settled", allGood: "No unpaid fines", action: "Mark paid", dialog: "Mark this fine as paid", fields: ["Received by", "Receipt number"] },
-  csc: { menu: "Attendance", about: "Required college events this semester.", checkTitle: "College events", columns: ["Event", "Date"], problem: "Missed", fine: "Attended", allGood: "No missed events", action: "Add excuse", dialog: "Add an excuse", fields: ["Reason", "Approved by"] },
-  dean: { menu: "Grades", about: "Grades that students need before the next semester.", checkTitle: "Grades, last semester", columns: ["Subject", "Units"], problem: "Incomplete", fine: "Complete", allGood: "All grades complete", action: "Update grade", dialog: "Update a grade", fields: ["Final grade", "Teacher"] },
+  cashier: { menu: "Balances", about: "What each student still owes the school.", checkTitle: "School fees", columns: ["Fee", "Amount"], problem: "Unpaid", fine: "Paid", allGood: "No balance", action: "Add payment", dialog: "Add payment", add: { button: "Add fee", title: "Fee", example: "Like Tuition" }, fields: ["Amount received", "Official receipt number"] },
+  library: { menu: "Books", about: "Books that students borrowed this semester.", checkTitle: "Borrowed books", columns: ["Book", "Due"], problem: "Not returned", fine: "Returned", allGood: "No books to return", action: "Mark returned", dialog: "Mark this book as returned", add: { button: "Add borrowed book", title: "Book title", example: "Like College Algebra" }, fields: ["Date returned", "Book condition"] },
+  sbo: { menu: "Fines", about: "Fines and membership fees recorded by the SBO.", checkTitle: "SBO records", columns: ["Record", "Details"], problem: "Unpaid", fine: "Settled", allGood: "No unpaid fines", action: "Mark paid", dialog: "Mark this fine as paid", add: { button: "Add fine or fee", title: "What it is for", example: "Like Fine: missed general assembly" }, fields: ["Received by", "Receipt number"] },
+  csc: { menu: "Attendance", about: "Required college events this semester.", checkTitle: "College events", columns: ["Event", "Date"], problem: "Missed", fine: "Attended", allGood: "No missed events", action: "Add excuse", dialog: "Add an excuse", add: { button: "Add event", title: "Event", example: "Like Foundation Day" }, fields: ["Reason", "Approved by"] },
+  dean: { menu: "Grades", about: "Grades that students need before the next semester.", checkTitle: "Grades, last semester", columns: ["Subject", "Units"], problem: "Incomplete", fine: "Complete", allGood: "All grades complete", action: "Update grade", dialog: "Update a grade", add: { button: "Add grades", title: "Subject", example: "Like Data Structures" }, fields: ["Final grade", "Teacher"] },
 };
 
 export const joinNames = (names: string[]) =>

@@ -32,6 +32,8 @@ export interface OfficeRecord {
   id: string;
   office: OfficeId;
   studentId: string;
+  /** The semester it was added in. */
+  semester: string;
   title: string;
   info: string;
   ok: boolean;
@@ -41,6 +43,16 @@ export interface OfficeRecord {
   units?: number;
   grade?: number;
   note?: string;
+}
+
+/** One record for one or many students. The value is a grade for the Dean, or attended or missed for CSC. */
+export interface NewRecord {
+  title: string;
+  date?: string;
+  amount?: number;
+  units?: number;
+  paid?: boolean;
+  students: { id: string; value: string }[];
 }
 
 export interface StepView {

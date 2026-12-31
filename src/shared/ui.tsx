@@ -252,3 +252,13 @@ export function StaffHeader({ portal, session, onSignOut, children }: { portal: 
     </header>
   );
 }
+
+export function Confirm({ title, children, action, danger, onYes, onClose }: { title: string; children: ReactNode; action: string; danger?: boolean; onYes: () => Promise<unknown>; onClose: () => void }) {
+  const { busy, error, run } = useAction();
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <h2>{title}</h2><p>{children}</p><div role="alert">{error && <Notice kind="hold" title={error} />}</div>
+      <div className="buttons"><button type="button" className={`btn ${danger ? "danger" : ""}`} disabled={busy} onClick={() => void run(onYes)}>{action}</button><button type="button" className="btn secondary" onClick={onClose}>Cancel</button></div>
+    </Dialog>
+  );
+}

@@ -62,7 +62,7 @@ export function sampleSteps(now = new Date()): SavedStep[] {
 export function sampleRecords(): OfficeRecord[] {
   const list: OfficeRecord[] = [];
   const add = (office: OfficeId, studentId: string, title: string, info: string, ok: boolean, state: string, extra: Partial<OfficeRecord> = {}) =>
-    list.push({ id: `${office}-${list.length + 1}`, office, studentId, title, info, ok, state, ...extra });
+    list.push({ id: `${office}-${list.length + 1}`, office, studentId, semester: SEMESTER, title, info, ok, state, ...extra });
 
   // Cashier: tuition, miscellaneous, laboratory [amount, paid]
   const fees: Record<string, [number, number][]> = {

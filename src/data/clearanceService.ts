@@ -14,7 +14,7 @@ const service: ClearanceService = url && key ? connectSupabase(url, key) : sampl
 export const {
   subscribe, resetDemo, currentSession, signIn, signOut, changePassword,
   getMyPortal, findStudent, getOfficeStudent, getOfficeStudents, getOfficeHistory, getEnrollmentResult,
-  markCleared, putOnHold, undoDecision, addPayment, settleRecord,
+  markCleared, putOnHold, undoDecision, addPayment, settleRecord, addRecords, removeRecord,
   getSettings, getMisStudents, getMisStudent, getStaff, getSemesters, getAnnouncements, getActivity,
   addStudents, editStudent, addStaff, editStaff, resetPassword, setDisabled,
   saveDates, addSemester, setService, saveAnnouncement, deleteAnnouncement,

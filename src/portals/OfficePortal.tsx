@@ -1,6 +1,6 @@
-import { Check, OctagonAlert, ScanBarcode, Undo2 } from "lucide-react";
+import { Check, OctagonAlert, Plus, ScanBarcode, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { addPayment, getOfficeHistory, getOfficeStudent, getOfficeStudents, markCleared, putOnHold, settleRecord, undoDecision } from "../data/clearanceService";
+import { addPayment, getOfficeHistory, getOfficeStudent, getOfficeStudents, markCleared, putOnHold, removeRecord, settleRecord, undoDecision } from "../data/clearanceService";
 import { OFFICE_TEXT, OPENS_AFTER, PORTAL_NAMES, joinNames } from "../data/offices";
 import { isComplete, waitingFor } from "../data/rules";
 import type { OfficeId, OfficeRecord, OfficeStudentView, StepStatus, Student } from "../data/types";
@@ -8,8 +8,9 @@ import { dateTime, isStudentId, peso, yearLevel } from "../shared/format";
 import { useAction, useData, useSecondsLeft, useUsbScanner } from "../shared/hooks";
 import { goTo, pageLink, usePage } from "../shared/route";
 import { Name, PageTitle, PrintButton, SearchBox, State, Table, matches } from "../shared/list";
+import { AddRecords } from "./AddRecords";
 import { ScanPage } from "../shared/ScanPage";
-import { ClearedOf, Dialog, Loading, Notice, Portal, StaffHeader, StatusTag, Steps, StudentHeading } from "../shared/ui";
+import { ClearedOf, Confirm, Dialog, Loading, Notice, Portal, StaffHeader, StatusTag, Steps, StudentHeading } from "../shared/ui";
 
 export function OfficePortal({ office }: { office: OfficeId }) {
   const [page = "waiting", id] = usePage();
@@ -20,11 +21,12 @@ export function OfficePortal({ office }: { office: OfficeId }) {
         <>
           <StaffHeader portal={office} session={session} onSignOut={leave}>
             <nav aria-label="Main">
-              {tabs.map(([to, label]) => <a key={to} href={pageLink(to)} aria-current={page === to || (page === "record" && to === "scan") ? "page" : undefined}>{label}</a>)}
+              {tabs.map(([to, label]) => <a key={to} href={pageLink(to)} aria-current={page === to || (page === "record" && to === "scan") || (page === "add" && to === "records") ? "page" : undefined}>{label}</a>)}
             </nav>
           </StaffHeader>
           {page === "scan" ? <ScanPage portal={office} />
             : page === "record" && id ? <StudentRecord key={id} office={office} id={id} />
+            : page === "add" ? <AddRecords key={id ?? ""} office={office} id={id} />
             : page === "records" ? <Records office={office} />
             : page === "history" ? <History office={office} />
             : <Waiting office={office} />}
@@ -112,6 +114,7 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
   const { data, error } = useData(() => getOfficeStudent(office, id), id);
   const { busy, error: failed, run } = useAction();
   const [holding, setHolding] = useState(false);
+  const [removing, setRemoving] = useState<OfficeRecord | null>(null);
   const mine = data?.steps.find((s) => s.office === office);
   const undoLeft = useSecondsLeft(mine?.undoUntil ?? 0);
   useUsbScanner((code) => goTo(isStudentId(code) ? `record/${code.trim()}` : "scan"));
@@ -170,10 +173,11 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
       <section className="panel details">
         <StudentHeading student={student} semester={data.semester} />
         <div className="record-lines">
-          <div className="line-head"><h2>{text.checkTitle}</h2><a className="link" href={pageLink("records")}>Open {text.menu.toLowerCase()}</a></div>
+          <div className="line-head"><h2>{text.checkTitle}</h2><a className="link" href={pageLink(`add/${id}`)}>{text.add.button}</a></div>
           {records.length ? <ul>{records.map((r) => (
             <li key={r.id}><strong>{r.title}</strong><span className="muted">{r.amount !== undefined ? peso(r.amount) : r.info}</span>
-              <State ok={r.ok}>{r.amount !== undefined && !r.ok ? `${peso(r.amount - r.paid!)} unpaid` : r.state}</State></li>
+              <State ok={r.ok}>{r.amount !== undefined && !r.ok ? `${peso(r.amount - r.paid!)} unpaid` : r.state}</State>
+              {!r.paid && <button type="button" className="link" aria-label={`Remove ${r.title}`} onClick={() => setRemoving(r)}>Remove</button>}</li>
           ))}</ul> : <p className="muted">Nothing recorded for this student.</p>}
         </div>
       </section>
@@ -182,6 +186,7 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
         <div role="alert">{failed && <Notice kind="hold" title={failed} />}</div>
       </section>
       <section className="panel progress"><h2><ClearedOf steps={steps} /></h2><Steps steps={steps} mine={office} layout="row" /></section>
+      {removing && <Confirm title={`Remove ${removing.title}?`} action="Remove record" danger onYes={() => removeRecord(office, removing.id).then(() => setRemoving(null))} onClose={() => setRemoving(null)}>Do this only if it was added by mistake. {student.name} will not have this record anymore.</Confirm>}
     </main>
   );
 }
@@ -222,25 +227,28 @@ function Records({ office }: { office: OfficeId }) {
 
   const wanted = (ok: boolean) => filter === "All" || (filter === text.fine) === ok;
   const found = data.filter((v) => matches(v.student, query));
-  const button = (ok: boolean, who: string, edit: () => void) => ok ? null : <button type="button" className="link" aria-label={`${text.action}, ${who}`} onClick={edit}>{text.action}</button>;
+  const button = (ok: boolean, who: string, edit: () => void, id: string) => <span className="actions">
+    {!ok && <button type="button" className="link" aria-label={`${text.action}, ${who}`} onClick={edit}>{text.action}</button>}
+    <a className="link" href={pageLink(`record/${id}`)} aria-label={`Open ${who}`}>Open</a>
+  </span>;
   let columns: string[], rows: { key: string; ok: boolean; cells: ReactNode[] }[];
   if (office === "cashier") {
     columns = ["Student", "Total fees", "Paid", "Balance", "State", ""];
     rows = found.map(({ student, records }) => {
-      if (!records.length) return { key: student.id, ok: true, cells: [<Name student={student} />, "None", "None", "None", <span className="muted">No fees yet</span>, null] };
+      if (!records.length) return { key: student.id, ok: true, cells: [<Name student={student} />, "None", "None", "None", <span className="muted">No fees yet</span>, button(true, student.name, () => {}, student.id)] };
       const total = records.reduce((t, r) => t + r.amount!, 0), balance = balanceOf(records), ok = records.every((r) => r.ok);
-      return { key: student.id, ok, cells: [<Name student={student} />, peso(total), peso(total - balance), peso(balance), <State ok={ok}>{ok ? text.fine : text.problem}</State>, button(ok, student.name, () => setEditing({ student, balance }))] };
+      return { key: student.id, ok, cells: [<Name student={student} />, peso(total), peso(total - balance), peso(balance), <State ok={ok}>{ok ? text.fine : text.problem}</State>, button(ok, student.name, () => setEditing({ student, balance }), student.id)] };
     });
   } else {
     columns = ["Student", ...text.columns, "State", ""];
     rows = found.flatMap(({ student, records }) => records.map((r) => ({
-      key: r.id, ok: r.ok, cells: [<Name student={student} />, r.title, r.info, <State ok={r.ok}>{r.state}</State>, button(r.ok, `${student.name}, ${r.title}`, () => setEditing({ student, record: r, balance: 0 }))],
+      key: r.id, ok: r.ok, cells: [<Name student={student} />, r.title, r.info, <State ok={r.ok}>{r.state}</State>, button(r.ok, `${student.name}, ${r.title}`, () => setEditing({ student, record: r, balance: 0 }), student.id)],
     })));
   }
   const shown = rows.filter((r) => wanted(r.ok)).sort((a, b) => Number(a.ok) - Number(b.ok));
   return (
     <main className="page">
-      <PageTitle title={text.menu} text={text.about}><PrintButton /></PageTitle>
+      <PageTitle title={text.menu} text={text.about}><div className="buttons"><PrintButton /><a className="btn" href={pageLink("add")}><Plus size={20} aria-hidden />{text.add.button}</a></div></PageTitle>
       <Toolbar query={query} onQuery={setQuery} options={["All", text.problem, text.fine]} value={filter} onChange={setFilter} />
       <Table columns={columns} rows={shown} empty="No records match" onClear={() => { setQuery(""); setFilter("All"); }} />
       {editing && <UpdateDialog office={office} {...editing} onClose={() => setEditing(null)} />}

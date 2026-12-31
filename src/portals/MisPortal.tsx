@@ -13,7 +13,7 @@ import { countOf, dateTime, dayMonth, fullDate } from "../shared/format";
 import { useAction, useData } from "../shared/hooks";
 import { PageTitle, PrintButton, SearchBox, Table, matches } from "../shared/list";
 import { goTo, pageLink, usePage } from "../shared/route";
-import { ChangePasswordButton, ClearedOf, Dialog, Loading, Logo, Notice, Photo, Portal, StatusTag, Steps } from "../shared/ui";
+import { ChangePasswordButton, ClearedOf, Confirm, Dialog, Loading, Logo, Notice, Photo, Portal, StatusTag, Steps } from "../shared/ui";
 import { AnnouncementItem } from "./StudentPortal";
 
 const MENU: [string, string, LucideIcon][] = [
@@ -139,16 +139,6 @@ function NewPassword({ login, name, children }: { login: NewLogin; name: string;
       {children}
     </div>
   </>;
-}
-
-function Confirm({ title, children, action, danger, onYes, onClose }: { title: string; children: ReactNode; action: string; danger?: boolean; onYes: () => Promise<unknown>; onClose: () => void }) {
-  const { busy, error, run } = useAction();
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <h2>{title}</h2><p>{children}</p><Alert message={error} />
-      <div className="buttons"><button type="button" className={`btn ${danger ? "danger" : ""}`} disabled={busy} onClick={() => void run(onYes)}>{action}</button><button type="button" className="btn secondary" onClick={onClose}>Cancel</button></div>
-    </Dialog>
-  );
 }
 
 function ResetDialog({ username, name, onClose }: { username: string; name: string; onClose: () => void }) {
@@ -507,7 +497,7 @@ function NewSemester({ onClose }: { onClose: () => void }) {
       <form noValidate onSubmit={submit}><h2>Start new semester</h2>
         <label className="field">Semester<span className="help">Like 1st Sem 2027-2028</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <DateFields value={dates} onChange={setDates} />
-        <label className="check"><input type="checkbox" checked={sure} onChange={(e) => { setSure(e.target.checked); setError(""); }} /><span>Every student starts again at 0 of 5. This cannot be undone. Old clearances stay saved.</span></label>
+        <label className="check"><input type="checkbox" checked={sure} onChange={(e) => { setSure(e.target.checked); setError(""); }} /><span>Every student starts again at 0 of 5. This cannot be undone. Old clearances stay saved. Unpaid fees, unreturned books and other open records carry over.</span></label>
         <Alert message={error} />
         <div className="buttons"><button className="btn" disabled={busy}>Start semester</button><button type="button" className="btn secondary" onClick={onClose}>Cancel</button></div>
         <p className="muted">Clearance starts closed. Open it when the offices are ready.</p>
