@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileText, History, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Star, User, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileText, History, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Smartphone, Star, User, Wallet, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getMyPortal } from "../data/clearanceService";
 import { guidance } from "../data/offices";
@@ -9,6 +9,8 @@ import { Barcode } from "../shared/Barcode";
 import { dayMonth, peso } from "../shared/format";
 import { useData } from "../shared/hooks";
 import { pageLink, usePage } from "../shared/route";
+import { canAddToHome } from "../shared/install";
+import { AddToHome } from "./AddToHome";
 import { AccountActivity, AddDrop, AddSubject, MyRequests, PermanentRecord, RequestForm, TermSubjects } from "./StudentRequests";
 import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps, StudentHeading } from "../shared/ui";
 
@@ -17,12 +19,12 @@ const GUIDE_ICON = { next: CircleArrowRight, hold: OctagonAlert, complete: Circl
 
 const TABS: [string, string, LucideIcon][] = [["home", "Home", LayoutDashboard], ["clearance", "Clearance", ClipboardCheck], ["grades", "Grades", Star], ["fees", "Fees", Wallet]];
 const TITLES: Record<string, string> = { clearance: "E-Clearance", grades: "Grades", fees: "Fees", enrollment: "Enrollment", calendar: "Calendar", profile: "Profile",
-  "add-drop": "Add or drop", "add-subject": "Add a subject", petition: "Subject petition", shift: "Shift program", requests: "My requests", activity: "Account activity", record: "Permanent record" };
+  "add-drop": "Add or drop", "add-subject": "Add a subject", petition: "Subject petition", shift: "Shift program", requests: "My requests", activity: "Account activity", record: "Permanent record", install: "Add to Home Screen" };
 const REVIEWED = "The Registrar reviews every request.";
 /** A short line under the title. */
 const leadOf = (page: string, data: Data): string | undefined => ({
   "add-drop": `${data.classSemester}. ${REVIEWED}`, "add-subject": `${data.classSemester}. ${REVIEWED}`, enrollment: "Tap a semester to see its subjects.",
-  petition: "Ask the school to open a subject you need.", shift: "Ask to move to another program.", record: `${data.student.name}, ${data.student.id}` } as Record<string, string>)[page];
+  install: "Open the portal like an app, with its own icon.", petition: "Ask the school to open a subject you need.", shift: "Ask to move to another program.", record: `${data.student.name}, ${data.student.id}` } as Record<string, string>)[page];
 
 export function StudentPortal() {
   const [page = "home", detail] = usePage();
@@ -50,7 +52,7 @@ function Pages({ page, detail, name, leave }: { page: string; detail?: string; n
               : page === "enrollment" ? <Enrollment data={data} /> : page === "calendar" ? <CalendarPage dates={data.dates} />
               : page === "add-drop" ? <AddDrop data={data} /> : page === "add-subject" ? <AddSubject data={data} />
               : page === "petition" || page === "shift" ? <RequestForm key={page} data={data} kind={page} /> : page === "requests" ? <MyRequests data={data} />
-              : page === "activity" ? <AccountActivity /> : page === "record" ? <PermanentRecord data={data} /> : <Profile student={data.student} />}
+              : page === "activity" ? <AccountActivity /> : page === "install" ? <AddToHome /> : page === "record" ? <PermanentRecord data={data} /> : <Profile student={data.student} />}
           </main>
         )}
       <nav className="tab-bar" aria-label="Main"><div>
@@ -95,6 +97,7 @@ function SideMenu({ page, name, data, leave, onClose }: { page: string; name: st
         ))}
         <h2>Account</h2>
         <a href={pageLink("activity")} aria-current={page === "activity" ? "page" : undefined} onClick={onClose}><History size={22} aria-hidden />Account activity</a>
+        {canAddToHome() && <a href={pageLink("install")} aria-current={page === "install" ? "page" : undefined} onClick={onClose}><Smartphone size={22} aria-hidden />Add to Home Screen</a>}
         <button type="button" onClick={leave}><LogOut size={22} aria-hidden />Sign out</button>
       </nav>
     </Dialog>

@@ -54,6 +54,10 @@ GitHub Pages hosts the site for free. Do **Connect Supabase** and **Before real 
 
 The site opens at `https://<your GitHub name>.github.io/e-clearance/`, and each portal has its own address after that, like `/student/`. Every push to `main` updates it.
 
+## Student app on the home screen
+
+Once the site is online, students open `/student/` on their phone, then **Menu** and **Add to Home Screen**. It gets its own icon and opens full screen. There is nothing to publish in an app store, and it needs internet like the website does. The name and icons are in `public/app/`.
+
 ## What MIS does
 
 Sign in at `/mis/` to add or import students, add staff, reset passwords, disable accounts, change the clearance dates, start a new semester, post announcements, open or close clearance, grades and student requests, set the most units a student can take, and see the activity log.
@@ -78,6 +82,7 @@ Until the new classes start (the date MIS sets), students see the subjects of th
 - `supabase/students.sql` adds subjects, requests, the permanent record and account activity.
 - `src/data/clearanceService.ts` chooses Supabase or sample data. Screens use only this file.
 - `src/data/supabaseService.ts` reads and saves in Supabase. `src/data/sampleService.ts` does the same in the browser.
+- `public/app/` has the name and icons of the student home screen app.
 - `src/portals/` has the Student, Office, Registrar and MIS portals. `src/entries/` starts each one.
 
 ## Before real use
