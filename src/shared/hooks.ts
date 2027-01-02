@@ -91,3 +91,40 @@ export function useUsbScanner(onScan: (code: string) => void) {
     return () => document.removeEventListener("keydown", onKey, true);
   }, []);
 }
+
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const look = () => setOnline(navigator.onLine);
+    addEventListener("online", look);
+    addEventListener("offline", look);
+    return () => { removeEventListener("online", look); removeEventListener("offline", look); };
+  }, []);
+  return online;
+}
+
+const IDLE_MS = 30 * 60_000, WARN_MS = 60_000;
+
+/** Warns one minute before the end, then calls `onLeave`. Uses the clock, so a computer that slept is signed out too. */
+export function useIdle(onLeave: () => void): { warn: boolean; stay: () => void } {
+  const [warn, setWarn] = useState(false);
+  const last = useRef(Date.now());
+  const latest = useRef(onLeave);
+  latest.current = onLeave;
+  const check = useCallback(() => {
+    const quiet = Date.now() - last.current;
+    if (quiet >= IDLE_MS) { last.current = Date.now(); setWarn(false); latest.current(); return true; }
+    setWarn(quiet >= IDLE_MS - WARN_MS);
+    return false;
+  }, []);
+  useEffect(() => {
+    // Look at the clock first: waking a computer after an hour must not count as being here all along.
+    const used = () => { if (Date.now() - last.current < IDLE_MS - WARN_MS) last.current = Date.now(); else check(); };
+    const timer = setInterval(check, 5000);
+    addEventListener("pointerdown", used, true);
+    addEventListener("keydown", used, true);
+    document.addEventListener("visibilitychange", check);
+    return () => { clearInterval(timer); removeEventListener("pointerdown", used, true); removeEventListener("keydown", used, true); document.removeEventListener("visibilitychange", check); };
+  }, [check]);
+  return { warn, stay: () => { if (!check()) { last.current = Date.now(); setWarn(false); } } };
+}

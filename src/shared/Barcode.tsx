@@ -1,7 +1,7 @@
 import JsBarcode from "jsbarcode";
 import { useMemo } from "react";
 
-/** A Code 128 barcode with the 10-bar blank margin that scanners need on both sides. */
+/** A Code 128 barcode with the 10-bar blank margin that scanners need on both sides. Always black on white, also in dark. */
 export function Barcode({ value, height = 86, vertical }: { value: string; height?: number; vertical?: boolean }) {
   const { path, width } = useMemo(() => {
     const out: { encodings?: { data: string }[] } = {};
@@ -12,7 +12,7 @@ export function Barcode({ value, height = 86, vertical }: { value: string; heigh
   }, [value]);
   return (
     <svg className={`barcode ${vertical ? "vertical" : ""}`} viewBox={vertical ? `0 0 1 ${width}` : `0 0 ${width} 1`} preserveAspectRatio="none" height={vertical ? undefined : height} shapeRendering="crispEdges" role="img" aria-label={`Barcode for student ID ${value}`}>
-      <g transform={vertical ? "matrix(0 1 1 0 0 0)" : undefined}><rect width={width} height="1" fill="#fff" /><path d={path} fill="#000" /></g>
+      <g transform={vertical ? "matrix(0 1 1 0 0 0)" : undefined}><rect width={width} height="1" fill="white" /><path d={path} fill="black" /></g>
     </svg>
   );
 }

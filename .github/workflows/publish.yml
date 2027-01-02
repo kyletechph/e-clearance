@@ -24,6 +24,8 @@ jobs:
           cache: npm
       - run: node scripts/check-settings.mjs
       - run: npm ci
+      - name: Stop if a package has a serious known security problem
+        run: npm audit --omit=dev --audit-level=high
       - name: Test with sample data
         run: npm test
         env:

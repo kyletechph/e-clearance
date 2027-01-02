@@ -1,0 +1,43 @@
+/* The one place for colors, spacing, type, corners, shadows and motion. styles.css uses only these names.
+   src/design.test.ts checks that light and dark have the same colors and that text stays readable. */
+:root {
+  color-scheme: light;
+  /* Surfaces and text */
+  --page: #f2f6f3; --sheet: #ffffff; --raised: #ffffff; --text: #12211a; --muted: #4f5f57; --line: #dce5e0; --line-strong: #74837b;
+  /* School green: buttons, links and headers */
+  --main: #0b5233; --main-strong: #072e1d; --main-tint: #e7f1eb; --on-fill: #ffffff;
+  --brand: #073b24; --brand-active: #15573a; --brand-line: #3a6350; --on-brand: #ffffff; --deep: #072e1d;
+  /* Gold: what comes next. Used sparingly. */
+  --gold: #f5c542; --on-gold: #3d2600;
+  /* Status. Always with an icon and words. */
+  --cleared: #137336; --cleared-tint: #e3f5e9; --hold: #b42318; --hold-strong: #8f1b12; --hold-tint: #fdecea;
+  --next: #9a4b00; --next-tint: #fff1d6; --locked: #5a6660; --locked-tint: #edf1ef;
+  /* Shadows carry the green of the page */
+  --shadow: 0 1px 2px rgb(7 59 36 / .1), 0 12px 28px -6px rgb(7 59 36 / .18); --scrim: rgb(5 26 15 / .6);
+
+  /* Spacing: steps of 4 */
+  --s4: 4px; --s8: 8px; --s12: 12px; --s16: 16px; --s20: 20px; --s24: 24px; --s32: 32px; --s40: 40px; --s48: 48px;
+  /* Corners. Inside a corner: outer corner minus padding. */
+  --r4: 4px; --r8: 8px; --r12: 12px; --r24: 24px; --round: 99px;
+  /* Type */
+  --t14: 14px; --t16: 16px; --t18: 18px; --t20: 20px; --t26: 26px; --t30: 30px; --t40: 40px;
+  /* Motion */
+  --fast: 150ms ease-out; --calm: 220ms ease-out;
+  --ring: 2px;
+}
+
+/* Dark: set by src/shared/theme.ts, never when printing. Higher surfaces are lighter. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0e1612; --sheet: #17221c; --raised: #1f2c25; --text: #e4ece7; --muted: #a6b5ac; --line: #2c3b33; --line-strong: #74887d;
+    --main: #7cc79b; --main-strong: #9ad8b3; --main-tint: #1f3a2c; --on-fill: #07170f;
+    --brand: #0c2f1f; --brand-active: #1b4a34; --brand-line: #31584a; --on-brand: #eef4f0; --deep: #06110b;
+    --gold: #e5bd55; --on-gold: #2f1e00;
+    --cleared: #7acca0; --cleared-tint: #17351f; --hold: #f29c92; --hold-strong: #f7b8b1; --hold-tint: #3d1f1b;
+    --next: #e9b266; --next-tint: #382a12; --locked: #a3b0a9; --locked-tint: #26322c;
+    --shadow: 0 0 0 1px #2c3b33; --scrim: rgb(0 0 0 / .68);
+  }
+}
+/* Stops a white flash before the app starts on a phone that is set to dark. */
+@media screen and (prefers-color-scheme: dark) { html:not([data-theme]) { background: #0e1612; } }

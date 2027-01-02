@@ -13,7 +13,7 @@ import { countOf, dateTime, dayMonth, fullDate } from "../shared/format";
 import { useAction, useData } from "../shared/hooks";
 import { PageTitle, PrintButton, SearchBox, Table, matches } from "../shared/list";
 import { goTo, pageLink, usePage } from "../shared/route";
-import { ChangePasswordButton, ClearedOf, Confirm, Dialog, Loading, Logo, Notice, Photo, Portal, StatusTag, Steps } from "../shared/ui";
+import { AppearanceButton, ChangePasswordButton, ClearedOf, Confirm, Dialog, Loading, Logo, Notice, Photo, Portal, StatusTag, Steps } from "../shared/ui";
 import { AnnouncementItem } from "./StudentPortal";
 
 const MENU: [string, string, LucideIcon][] = [
@@ -49,6 +49,7 @@ function SideContent({ at, session, leave, onGo }: { at: string; session: Sessio
     <nav aria-label="Main">{MENU.map(([to, label, Icon]) => <a key={to} href={pageLink(to)} aria-current={at === to ? "page" : undefined} onClick={onGo}><Icon size={22} aria-hidden />{label}</a>)}</nav>
     <div className="mis-me">
       <p><span className="initials" aria-hidden>{initials(session.name)}</span><span><strong>{session.name}</strong>MIS Office</span></p>
+      <AppearanceButton className="side-button" />
       <ChangePasswordButton portal="mis" className="side-button" />
       <button type="button" className="side-button" onClick={leave}><LogOut size={20} aria-hidden />Sign out</button>
     </div>

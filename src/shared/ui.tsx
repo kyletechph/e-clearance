@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, CircleArrowRight, CircleCheck, Eye, EyeOff, KeyRound, GraduationCap, Lock, LogOut, OctagonAlert, type LucideIcon } from "lucide-react";
+import { Check, CircleArrowRight, CircleCheck, Eye, EyeOff, KeyRound, GraduationCap, Lock, LogOut, OctagonAlert, SunMoon, WifiOff, type LucideIcon } from "lucide-react";
 import { USES_SAMPLE_DATA, changePassword, currentSession, resetDemo, signIn, signOut } from "../data/clearanceService";
 import { OPENS_AFTER, PORTAL_NAMES } from "../data/offices";
 import { clearedCount } from "../data/rules";
 import { DEMO_PASSWORD } from "../data/sampleData";
 import { OFFICES, type OfficeId, type PortalId, type Session, type StepStatus, type StepView, type Student } from "../data/types";
 import { dateTime, yearLevel } from "./format";
-import { useAction } from "./hooks";
+import { useAction, useIdle, useOnline } from "./hooks";
 import { portalLink } from "./route";
+import { savedTheme, setTheme, type Theme } from "./theme";
 
 export const STATUS: Record<StepStatus, { label: string; Icon: LucideIcon }> = {
   cleared: { label: "Cleared", Icon: CircleCheck },
@@ -34,12 +35,12 @@ export function Notice({ kind, title, children, live }: { kind: StepStatus; titl
 export function Photo({ student, size }: { student: Student; size: number }) {
   return (
     <svg className="photo" width={size} height={size * 1.2} viewBox="0 0 100 120" role="img" aria-label={`Photo of ${student.name} (placeholder)`}>
-      <rect width="100" height="120" rx="8" fill="#E3EFE8" />
-      <path d="M10 120c2-26 14-36 40-36s38 10 40 36z" fill="#fff" />
-      <path d="M42 70h16v18l-8 8-8-8z" fill="#84938B" />
-      <ellipse cx="50" cy="52" rx="19" ry="24" fill="#84938B" />
-      <path d="M29 52c-3-24 8-32 21-32s24 8 21 32c-3-12-8-16-21-16s-18 4-21 16z" fill="#4F5F57" />
-      <path d="m42 84 8 12 8-12" fill="none" stroke="#84938B" strokeWidth="1.5" />
+      <rect width="100" height="120" rx="8" fill="var(--main-tint)" />
+      <path d="M10 120c2-26 14-36 40-36s38 10 40 36z" fill="var(--sheet)" />
+      <path d="M42 70h16v18l-8 8-8-8z" fill="var(--line-strong)" />
+      <ellipse cx="50" cy="52" rx="19" ry="24" fill="var(--line-strong)" />
+      <path d="M29 52c-3-24 8-32 21-32s24 8 21 32c-3-12-8-16-21-16s-18 4-21 16z" fill="var(--muted)" />
+      <path d="m42 84 8 12 8-12" fill="none" stroke="var(--line-strong)" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -111,11 +112,46 @@ export function Dialog({ title, onClose, children, className }: { title: string;
 }
 
 /** Appears only when loading takes a moment, so fast pages do not flash. */
-export const Loading = () => <main className="page loading" role="status">Loading…</main>;
+export const Loading = () => (
+  <main className="page loading" role="status"><span className="sr-only">Loading…</span>
+    <div className="skeleton title" /><div className="skeleton" /><div className="skeleton" /><div className="skeleton" />
+  </main>
+);
 
 export function Logo() {
   return <span className="logo" aria-hidden><GraduationCap size={24} /></span>;
 }
+
+const THEMES: [Theme, string, string][] = [["auto", "Same as this device", "Changes with your phone or computer"], ["light", "Light", "Dark text on a light page"], ["dark", "Dark", "Easier on the eyes at night"]];
+
+export function AppearanceButton({ className, size = 20 }: { className?: string; size?: number }) {
+  const [open, setOpen] = useState(false);
+  const [theme, pick] = useState(savedTheme);
+  return <>
+    <button type="button" className={className} onClick={() => setOpen(true)}><SunMoon size={size} aria-hidden /><span className="label">Light or dark</span></button>
+    {open && <Dialog title="Light or dark" onClose={() => setOpen(false)}>
+      <h2>Light or dark</h2>
+      <fieldset><legend className="sr-only">Choose how the portal looks</legend>
+        {THEMES.map(([value, label, help]) => <label key={value} className="choice"><input type="radio" name="theme" checked={theme === value} onChange={() => { pick(value); setTheme(value); }} /><span><strong>{label}</strong><span>{help}</span></span></label>)}
+      </fieldset>
+      <div className="buttons"><button type="button" className="btn" onClick={() => setOpen(false)}>Done</button></div>
+    </Dialog>}
+  </>;
+}
+
+/** Shared office computers: staff are signed out after 30 minutes without a click, key or scan. */
+function IdleGuard({ onLeave }: { onLeave: () => void }) {
+  const { warn, stay } = useIdle(onLeave);
+  if (!warn) return null;
+  return (
+    <Dialog title="Still there?" onClose={stay}>
+      <h2>Still there?</h2><p>Nobody has used this page for a while. You will be signed out in less than a minute to keep student records safe.</p>
+      <div className="buttons"><button type="button" className="btn" onClick={stay}>Stay signed in</button></div>
+    </Dialog>
+  );
+}
+
+const Offline = () => <div className="offline" role="status"><WifiOff size={20} aria-hidden />No internet. What you see may be old, and changes cannot be saved.</div>;
 
 const PORTALS: PortalId[] = ["student", ...OFFICES, "registrar", "mis"];
 
@@ -136,12 +172,17 @@ export function DemoBar({ portal }: { portal: PortalId }) {
 /** Shows sign in first. Every portal has its own account and its own sign in. */
 export function Portal({ portal, children }: { portal: PortalId; children: (session: Session, leave: () => void) => ReactNode }) {
   const [session, setSession] = useState(() => currentSession(portal));
+  const [idle, setIdle] = useState(false);
+  const online = useOnline();
   const leave = () => { void signOut(portal).then(() => setSession(null)); };
+  const enter = (s: Session) => { setIdle(false); setSession(s); };
   useEffect(() => { document.title = `${PORTAL_NAMES[portal]} | NwSSU`; }, [portal]);
   return (
     <div className={`portal ${portal === "student" ? "for-student" : "for-staff"}`}>
       {USES_SAMPLE_DATA && <DemoBar portal={portal} />}
-      {!session ? <SignIn portal={portal} onDone={setSession} />
+      {!USES_SAMPLE_DATA && !online && <Offline />}
+      {session && portal !== "student" && <IdleGuard onLeave={() => { setIdle(true); leave(); }} />}
+      {!session ? <SignIn portal={portal} idle={idle} onDone={enter} />
         : session.mustChange ? <FirstPassword portal={portal} name={session.name} onDone={setSession} onLeave={leave} />
         : children(session, leave)}
     </div>
@@ -197,7 +238,7 @@ export function ChangePasswordButton({ portal, className = "btn secondary" }: { 
 
 const DEMO_STUDENTS = [["2026-9305-1", "Liza, not started"], ["2025-9142-1", "Ana, SBO is next"], ["2025-9264-1", "Grace, on hold"], ["2024-9187-1", "Marco, complete"]];
 
-function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => void }) {
+function SignIn({ portal, idle, onDone }: { portal: PortalId; idle: boolean; onDone: (s: Session) => void }) {
   const isStudent = portal === "student";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -214,6 +255,7 @@ function SignIn({ portal, onDone }: { portal: PortalId; onDone: (s: Session) => 
       <div className="sign-in-brand"><Logo /><h1>{isStudent ? "NwSSU Student Portal" : portal === "mis" ? "MIS Admin" : `${PORTAL_NAMES[portal]} Portal`}</h1><p>Northwest Samar State University</p></div>
       <form onSubmit={submit} noValidate>
         <h2>Sign in</h2>
+        {idle && !error && <Notice kind="locked" title="You were signed out" live>Nobody used this page for 30 minutes.</Notice>}
         <label className="field">{isStudent ? "Student ID" : "Username"}
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" placeholder={isStudent ? "2026-0000-1" : undefined} />
         </label>
@@ -248,7 +290,7 @@ export function StaffHeader({ portal, session, onSignOut, children }: { portal: 
         <Logo />
         <div className="office-name"><span>Northwest Samar State University</span><strong>{PORTAL_NAMES[portal]}</strong></div>
         {children}
-        <div className="account"><span>{session.name}</span><button type="button" className="quiet" onClick={onSignOut}><LogOut size={20} aria-hidden />Sign out</button></div>
+        <div className="account"><span>{session.name}</span><AppearanceButton className="quiet theme" /><button type="button" className="quiet" onClick={onSignOut}><LogOut size={20} aria-hidden />Sign out</button></div>
       </div>
     </header>
   );

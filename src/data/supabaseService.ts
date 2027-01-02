@@ -192,7 +192,9 @@ export function connectSupabase(url: string, key: string): ClearanceService {
     },
 
     async changePassword(portal, current, next) {
-      await call(portal, "change_my_password", { p_current: current, p_new: next });
+      // security.sql answers with a message, because an exception would undo the count of wrong tries.
+      const problem = await call(portal, "change_my_password", { p_current: current, p_new: next });
+      if (typeof problem === "string" && problem) throw new ServiceError(problem);
       const { mustChange: _, ...session } = currentSession(portal)!;
       sessionStorage.setItem(sessionKey(portal), JSON.stringify(session));
       return session;

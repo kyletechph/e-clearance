@@ -35,7 +35,7 @@ Open http://localhost:5173/. Every portal has its own sign in. Without Supabase 
 1. In Supabase, make a new project. Use a new one, not one that already has other data.
 2. Open `supabase/setup.sql`. Near the top, replace `TYPE-A-PASSWORD-HERE` with your own password (8 or more characters).
 3. In Supabase, open **SQL Editor**, paste the whole file and press **Run**. It should show 8 students and 14 logins.
-4. Do the same with `supabase/mis.sql`. It adds the MIS admin and its login, `mis`. Then run `supabase/records.sql`, which lets offices add records, and `supabase/students.sql`, which adds subjects and student requests. If you ran some of these files before, run only the ones you have not run. They keep your data.
+4. Do the same with `supabase/mis.sql`. It adds the MIS admin and its login, `mis`. Then run `supabase/records.sql`, which lets offices add records, and `supabase/students.sql`, which adds subjects and student requests. Last, run `supabase/security.sql`, which limits wrong password tries and too many requests. If you ran some of these files before, run only the ones you have not run. They keep your data.
 5. In the project, copy `.env.example` and name the copy `.env.local`.
 6. In Supabase, press **Connect** and copy the project URL and the publishable (or anon) key into `.env.local`. Never use the secret or service_role key.
 7. Stop the app and run `npm run dev` again. The demo bar disappears when Supabase is connected.
@@ -80,6 +80,9 @@ Until the new classes start (the date MIS sets), students see the subjects of th
 - `supabase/mis.sql` adds what MIS can read and change. MIS can never clear a student.
 - `supabase/records.sql` lets each office add and remove its own records.
 - `supabase/students.sql` adds subjects, requests, the permanent record and account activity.
+- `supabase/security.sql` adds limits on wrong passwords and requests. Run it again if you ever run `mis.sql` again.
+- `docs/DESIGN_GUIDELINES.md` has the design rules, and `src/tokens.css` has every color and size.
+- `docs/SYSTEM_DESIGN.md` has who can do what, the protections and the backup steps.
 - `src/data/clearanceService.ts` chooses Supabase or sample data. Screens use only this file.
 - `src/data/supabaseService.ts` reads and saves in Supabase. `src/data/sampleService.ts` does the same in the browser.
 - `public/app/` has the name and icons of the student home screen app.
@@ -87,6 +90,7 @@ Until the new classes start (the date MIS sets), students see the subjects of th
 
 ## Before real use
 
+- Run `supabase/security.sql`, and make and test a backup. The steps are in `docs/SYSTEM_DESIGN.md`.
 - Remove the sample students and subjects and give every person their own password. The sample logins all share one.
 - In Supabase, turn off new sign ups under Authentication. A stranger's account sees nothing, but there is no reason to allow it.
 - Use the HTTPS address, because phone cameras need it. GitHub Pages already uses HTTPS.

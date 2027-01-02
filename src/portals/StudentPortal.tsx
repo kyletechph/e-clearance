@@ -12,7 +12,7 @@ import { pageLink, usePage } from "../shared/route";
 import { canAddToHome } from "../shared/install";
 import { AddToHome } from "./AddToHome";
 import { AccountActivity, AddDrop, AddSubject, MyRequests, PermanentRecord, RequestForm, TermSubjects } from "./StudentRequests";
-import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps } from "../shared/ui";
+import { AppearanceButton, ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps } from "../shared/ui";
 
 type Data = Awaited<ReturnType<typeof getMyPortal>>;
 const GUIDE_ICON = { next: CircleArrowRight, hold: OctagonAlert, complete: CircleCheck };
@@ -98,6 +98,7 @@ function SideMenu({ page, name, data, leave, onClose }: { page: string; name: st
         <h2>Account</h2>
         <a href={pageLink("activity")} aria-current={page === "activity" ? "page" : undefined} onClick={onClose}><History size={22} aria-hidden />Account activity</a>
         {canAddToHome() && <a href={pageLink("install")} aria-current={page === "install" ? "page" : undefined} onClick={onClose}><Smartphone size={22} aria-hidden />Add to Home Screen</a>}
+        <AppearanceButton size={22} />
         <button type="button" onClick={leave}><LogOut size={22} aria-hidden />Sign out</button>
       </nav>
     </Dialog>
