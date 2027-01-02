@@ -170,20 +170,18 @@ function StudentRecord({ office, id }: { office: OfficeId; id: string }) {
 
   return (
     <main className="page record">
-      <section className="panel details">
-        <StudentHeading student={student} semester={data.semester} />
-        <div className="record-lines">
+      <section className="panel who-panel"><StudentHeading student={student} semester={data.semester} /></section>
+      <section className="panel decision" aria-label="Decision">
+        {decision}
+        <div role="alert">{failed && <Notice kind="hold" title={failed} />}</div>
+      </section>
+      <section className="panel record-lines">
           <div className="line-head"><h2>{text.checkTitle}</h2><a className="link" href={pageLink(`add/${id}`)}>{text.add.button}</a></div>
           {records.length ? <ul>{records.map((r) => (
             <li key={r.id}><strong>{r.title}</strong><span className="muted">{r.amount !== undefined ? peso(r.amount) : r.info}</span>
               <State ok={r.ok}>{r.amount !== undefined && !r.ok ? `${peso(r.amount - r.paid!)} unpaid` : r.state}</State>
               {!r.paid && <button type="button" className="link" aria-label={`Remove ${r.title}`} onClick={() => setRemoving(r)}>Remove</button>}</li>
           ))}</ul> : <p className="muted">Nothing recorded for this student.</p>}
-        </div>
-      </section>
-      <section className="panel decision" aria-label="Decision">
-        {decision}
-        <div role="alert">{failed && <Notice kind="hold" title={failed} />}</div>
       </section>
       <section className="panel progress"><h2><ClearedOf steps={steps} /></h2><Steps steps={steps} mine={office} layout="row" /></section>
       {removing && <Confirm title={`Remove ${removing.title}?`} action="Remove record" danger onYes={() => removeRecord(office, removing.id).then(() => setRemoving(null))} onClose={() => setRemoving(null)}>Do this only if it was added by mistake. {student.name} will not have this record anymore.</Confirm>}

@@ -64,7 +64,7 @@ export function ProgressBar({ steps }: { steps: StepView[] }) {
   return <div className="bar" aria-hidden>{steps.map((s) => <span key={s.office} className={s.status} />)}</div>;
 }
 
-/** The five offices in order. `mine` is the office looking at the screen. `viewer` is staff who only look. */
+/** The path through the five offices. Cashier and Library share the first place, because either can go first. `mine` is the office looking at the screen. `viewer` is staff who only look. */
 export function Steps({ steps, mine, layout, viewer }: { steps: StepView[]; mine?: OfficeId; layout: "slip" | "row"; viewer?: boolean }) {
   const detail = (s: StepView) => {
     if (s.status === "cleared") return dateTime(s.at);
@@ -73,26 +73,27 @@ export function Steps({ steps, mine, layout, viewer }: { steps: StepView[]; mine
     if (mine) return s.office === mine ? "You can clear this now" : "Student can go now";
     return viewer ? "Student can go now" : "You can go now";
   };
+  const done = clearedCount(steps) === OFFICES.length;
   return (
-    <ol className={`steps ${layout}`}>
+    <div className="steps-box">
+    <ol className={`steps ${layout === "slip" ? "down" : "row"}`}>
       {steps.map((s) => {
         const { label } = STATUS[s.status];
-        if (layout === "row") return (
-          <li key={s.office} className={s.status}>
-            <div className="track"><StatusTag status={s.status} /><i aria-hidden /></div>
-            <div className="step-text"><strong>{PORTAL_NAMES[s.office]}</strong><span>{detail(s)}</span></div>
-          </li>
-        );
         const Icon = s.status === "cleared" ? Check : STATUS[s.status].Icon;
         return (
-          <li key={s.office} className={s.status}>
+          <li key={s.office} className={`${s.office} ${s.status}`}>
             <span className="node" aria-hidden><Icon size={20} /></span>
             <div className="step-text"><strong>{PORTAL_NAMES[s.office]}</strong><span>{detail(s)}</span></div>
-            {s.status === "cleared" ? <span className="stamp">{label}</span> : <span className="step-word">{label}</span>}
+            <span className={s.status === "cleared" && layout === "slip" ? "stamp" : "step-word"}>{label}</span>
           </li>
         );
       })}
+      {layout === "slip" && <li className={`goal ${done ? "next" : "locked"}`}>
+        <span className="node" aria-hidden><GraduationCap size={20} /></span>
+        <div className="step-text"><strong>Registrar</strong><span>{done ? "Go here to enroll" : "Enroll here when all five are cleared"}</span></div>
+      </li>}
     </ol>
+    </div>
   );
 }
 

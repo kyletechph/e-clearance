@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileText, History, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Smartphone, Star, User, Wallet, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, Barcode as BarcodeIcon, Calendar, ChevronLeft, ChevronRight, CircleArrowRight, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileText, History, LayoutDashboard, Lock, LogOut, Menu, OctagonAlert, Printer, Smartphone, Star, User, Wallet, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { getMyPortal } from "../data/clearanceService";
 import { guidance } from "../data/offices";
@@ -6,13 +6,13 @@ import { isComplete, previousSemester } from "../data/rules";
 import { today } from "../data/checks";
 import type { Announcement, OfficeRecord, Semester, Student } from "../data/types";
 import { Barcode } from "../shared/Barcode";
-import { dayMonth, peso } from "../shared/format";
+import { dayMonth, peso, yearLevel } from "../shared/format";
 import { useData } from "../shared/hooks";
 import { pageLink, usePage } from "../shared/route";
 import { canAddToHome } from "../shared/install";
 import { AddToHome } from "./AddToHome";
 import { AccountActivity, AddDrop, AddSubject, MyRequests, PermanentRecord, RequestForm, TermSubjects } from "./StudentRequests";
-import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps, StudentHeading } from "../shared/ui";
+import { ChangePasswordButton, ClearedOf, Dialog, Loading, Notice, Photo, Portal, ProgressBar, Steps } from "../shared/ui";
 
 type Data = Awaited<ReturnType<typeof getMyPortal>>;
 const GUIDE_ICON = { next: CircleArrowRight, hold: OctagonAlert, complete: CircleCheck };
@@ -184,19 +184,18 @@ function Clearance({ data }: { data: Data }) {
   const Icon = GUIDE_ICON[g.kind];
   return (
     <main className="student-page clearance">
-      <div className={`guide ${g.kind}`} role="status"><Icon size={30} aria-hidden /><div><h2>{g.title}</h2><p>{g.detail}</p></div></div>
-      <section className="slip">
-        <div className="slip-part id-part">
-          <StudentHeading student={student} semester={data.semester} size={84} />
-          <button type="button" className="barcode-button" onClick={() => setLarge(true)}>
-            <Barcode value={student.id} /><span className="student-id">{student.id}</span><span className="muted">Show this at each office. Tap to enlarge.</span>
-          </button>
-        </div>
-        <Perforation />
-        <div className="slip-part"><h2><ClearedOf steps={steps} /></h2><ProgressBar steps={steps} /><Steps steps={steps} layout="slip" /></div>
+      <div className={`guide ${g.kind}`} role="status"><Icon size={36} aria-hidden /><div><h1>{g.title}</h1><p>{g.detail}</p></div></div>
+      <section className="sheet-card path">
+        <div className="line-head"><h2><ClearedOf steps={steps} /></h2><span className="muted">{data.semester}</span></div>
+        <Steps steps={steps} layout="slip" />
+      </section>
+      <section className="pass" aria-label="Your barcode">
+        <div className="who"><Photo student={student} size={64} /><p><strong>{student.name}</strong><span>{student.course}, {yearLevel(student.year)}</span></p></div>
+        <Barcode value={student.id} /><span className="student-id">{student.id}</span>
+        <button type="button" className="btn large barcode-button" onClick={() => setLarge(true)}><BarcodeIcon size={26} aria-hidden />Show my barcode</button>
       </section>
       {large && <Dialog title="Your barcode" className="barcode-dialog" onClose={() => setLarge(false)}>
-        <p><strong>{student.name}</strong><span className="student-id">{student.id}</span></p>
+        <div className="who"><Photo student={student} size={52} /><p><strong>{student.name}</strong><span className="student-id">{student.id}</span></p></div>
         <Barcode value={student.id} height={180} />
         <Barcode value={student.id} vertical />
         <p className="muted">Turn up your screen brightness.</p>
